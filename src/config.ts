@@ -9,7 +9,7 @@ export const config = {
   port: num(process.env.PORT, 3000),
   dbPath: process.env.DB_PATH ?? 'twiggy.db',
   /** Public base URL, used by Genie to reach its own MCP endpoint. */
-  selfUrl: process.env.SELF_URL ?? `http://127.0.0.1:${num(process.env.PORT, 3000)}`,
+  selfUrl: process.env.SELF_URL || `http://127.0.0.1:${num(process.env.PORT, 3000)}`,
 
   /** Confirmation ids from preview_order expire after this many seconds. */
   confirmationTtlSec: num(process.env.CONFIRMATION_TTL_SEC, 300),
