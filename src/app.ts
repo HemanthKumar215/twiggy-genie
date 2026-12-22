@@ -1,0 +1,174 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import type { DB } from './db.ts';
+import {
+  bearerFrom, createUser, issueToken, login, publicProfile, revokeToken, updateProfile, userFromToken, type User,
+} from './auth.ts';
+import { Commerce } from './commerce.ts';
+import { AppError } from './errors.ts';
+import { config } from './config.ts';
+import { mcpHandler } from './mcp.ts';
+import { Genie, type GenieEvent } from './agent/genie.ts';
+
+const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+
+declare module 'express-serve-static-core' {
+  interface Request { user?: User; token?: string }
+}
+
+/** Tiny fixed-window rate limiter for auth endpoints. */
+function rateLimit(max: number, windowMs: number) {
+  const hits = new Map<string, { n: number; reset: number }>();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = `${req.ip}:${req.path}`;
+    const now = Date.now();
+    const e = hits.get(key);
+    if (!e || e.reset < now) hits.set(key, { n: 1, reset: now + windowMs });
+    else if (++e.n > max) {
+      res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many requests, slow down.' } });
+      return;
+    }
+    next();
+  };
+}
+
+export function createApp(db: DB, commerce = new Commerce(db)) {
+  const app = express();
+  const genie = new Genie(commerce);
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '100kb' }));
+  app.use((_req, res, next) => {
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Referrer-Policy', 'no-referrer');
+    next();
+  });
+
+  const auth = (req: Request, res: Response, next: NextFunction) => {
+    const token = bearerFrom(req.headers.authorization);
+    const user = userFromToken(db, token);
+    if (!user) {
+      res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: { code: 'UNAUTHORIZED', message: 'Sign in first' } });
+      return;
+    }
+    req.user = user;
+    req.token = token!;
+    next();
+  };
+  const h = (fn: (req: Request, res: Response) => unknown) => async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const out = await fn(req, res);
+      if (out !== undefined && !res.headersSent) res.json(out);
+    } catch (e) { next(e); }
+  };
+
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true, restaurants: commerce.restaurants.size, dishes: commerce.dishes.size, planner: config.planner });
+  });
+
+  // ---------------------------------------------------------- eval contract
+  app.post('/api/eval/token', rateLimit(120, 60_000), h((req) => {
+    if (!config.evalTokenEnabled) throw new AppError('DISABLED', 'Eval tokens are disabled on this deployment', 404);
+    const b = req.body ?? {};
+    const user = createUser(db, {
+      isEval: true, diet: b.diet ?? 'veg', allergens: b.allergens ?? [], city: b.city ?? 'Bengaluru',
+      budget: b.budget === null || b.budget === '' ? undefined : b.budget, name: b.name, address: b.address,
+    });
+    return { token: issueToken(db, user.id, 'eval'), user: publicProfile(user), mcp_url: '/mcp' };
+  }));
+
+  // ---------------------------------------------------------- auth + profile
+  app.post('/api/auth/signup', rateLimit(20, 60_000), h((req, res) => {
+    const user = createUser(db, req.body ?? {});
+    res.status(201);
+    return { token: issueToken(db, user.id, 'web'), user: publicProfile(user) };
+  }));
+  app.post('/api/auth/login', rateLimit(20, 60_000), h((req) => {
+    const { user, token } = login(db, req.body?.email, req.body?.password);
+    return { token, user: publicProfile(user) };
+  }));
+  app.post('/api/auth/logout', auth, h((req) => { revokeToken(db, req.token!); return { ok: true }; }));
+  app.get('/api/me', auth, h((req) => publicProfile(req.user!)));
+  app.put('/api/me', auth, h((req) => publicProfile(updateProfile(db, req.user!.id, req.body ?? {}))));
+  /** A separate long-lived token for plugging this account into Claude Desktop / Cursor. */
+  app.post('/api/me/mcp-token', auth, h((req) => ({ token: issueToken(db, req.user!.id, 'mcp'), mcp_url: '/mcp' })));
+
+  // ---------------------------------------------------------- catalogue
+  const numQ = (v: unknown) => (v === undefined || v === '' ? undefined : Number(v));
+  app.get('/api/restaurants', auth, h((req) => {
+    const q = req.query as Record<string, string | undefined>;
+    return commerce.searchRestaurants(req.user!, {
+      query: q.query, cuisine: q.cuisine, city: q.city, veg_only: q.veg_only === 'true',
+      max_price: numQ(q.max_price), min_rating: numQ(q.min_rating), max_eta_minutes: numQ(q.max_eta_minutes),
+      min_spice: numQ(q.min_spice), max_spice: numQ(q.max_spice), include_closed: q.include_closed === 'true',
+      sort: q.sort as any, limit: numQ(q.limit),
+    });
+  }));
+  app.get('/api/restaurants/:id/menu', auth, h((req) => commerce.getMenu(req.user!, String(req.params.id), {
+    include_unsafe: req.query.include_unsafe === 'true',
+  })));
+
+  // ---------------------------------------------------------- cart
+  app.get('/api/cart', auth, h((req) => commerce.viewCart(req.user!)));
+  app.post('/api/cart/items', auth, h((req) =>
+    commerce.addToCart(req.user!, req.body?.dish_id, req.body?.quantity ?? 1, { replace_cart: !!req.body?.replace_cart })));
+  app.patch('/api/cart/items/:dishId', auth, h((req) => commerce.updateCartItem(req.user!, String(req.params.dishId), req.body?.quantity)));
+  app.delete('/api/cart', auth, h((req) => commerce.clearCart(req.user!)));
+
+  // ---------------------------------------------------------- orders
+  app.post('/api/orders/preview', auth, h((req) => commerce.previewOrder(req.user!, { max_total: req.body?.max_total })));
+  app.post('/api/orders', auth, h((req, res) => { res.status(201); return commerce.placeOrder(req.user!, req.body ?? {}); }));
+  app.get('/api/orders', auth, h((req) => commerce.listOrders(req.user!)));
+  app.get('/api/orders/history', auth, h((req) => commerce.orderHistory(req.user!)));
+  app.get('/api/orders/:id', auth, h((req) => commerce.getOrder(req.user!, String(req.params.id))));
+  app.post('/api/orders/:id/cancel', auth, h((req) => commerce.cancelOrder(req.user!, String(req.params.id))));
+
+  /** Live order updates (G3), streamed as server-sent events. Read with fetch so the token stays in a header. */
+  app.get('/api/events', auth, (req, res) => {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    const userId = req.user!.id;
+    const onOrder = (e: { userId: string; order: unknown }) => {
+      if (e.userId === userId) res.write(`event: order\ndata: ${JSON.stringify(e.order)}\n\n`);
+    };
+    commerce.events.on('order', onOrder);
+    const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
+    req.on('close', () => { clearInterval(ping); commerce.events.off('order', onOrder); });
+  });
+
+  // ---------------------------------------------------------- Genie chat (streams SSE)
+  app.post('/api/chat', auth, async (req, res) => {
+    const message = String(req.body?.message ?? '').slice(0, 2000);
+    const sessionId = String(req.body?.session_id ?? 'default').slice(0, 64);
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    const emit = (e: GenieEvent) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+    try {
+      await genie.handle({ user: req.user!, token: req.token!, sessionId, message, emit });
+    } catch (e) {
+      console.error('[chat] failed', e);
+      emit({ type: 'error', message: 'Genie hit an error. Please try again.' });
+    }
+    res.end();
+  });
+  app.post('/api/chat/reset', auth, h((req) => {
+    genie.reset(req.user!.id, String(req.body?.session_id ?? 'default'));
+    return { ok: true };
+  }));
+  app.get('/api/chat/greeting', auth, h((req) => genie.greeting(req.user!)));
+
+  // ---------------------------------------------------------- MCP
+  app.all('/mcp', mcpHandler(db, commerce));
+
+  app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof AppError) { res.status(err.status).json(err.toJSON()); return; }
+    if (err instanceof SyntaxError) { res.status(400).json({ error: { code: 'BAD_JSON', message: 'Malformed JSON body' } }); return; }
+    console.error(err);
+    res.status(500).json({ error: { code: 'INTERNAL', message: 'Internal error' } });
+  });
+
+  return { app, commerce, genie };
+}

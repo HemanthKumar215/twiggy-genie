@@ -1,0 +1,178 @@
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import type { DB } from './db.ts';
+import { AppError } from './errors.ts';
+import { CITY_CENTERS, config, normalizeCity } from './config.ts';
+import { normalizeAllergens, normalizeDiet, type Diet } from './safety.ts';
+
+export interface User {
+  id: string;
+  email: string | null;
+  name: string;
+  address: string;
+  city: string;
+  lat: number;
+  lng: number;
+  diet: Diet;
+  allergens: string[];
+  budget: number;
+  is_eval: boolean;
+}
+
+interface UserRow {
+  id: string; email: string | null; name: string; address: string; city: string; lat: number; lng: number;
+  diet: Diet; allergens: string; budget: number; is_eval: number; password_hash: string | null;
+}
+
+const toUser = (r: UserRow): User => ({
+  id: r.id, email: r.email, name: r.name, address: r.address, city: r.city, lat: r.lat, lng: r.lng,
+  diet: r.diet, allergens: JSON.parse(r.allergens), budget: r.budget, is_eval: !!r.is_eval,
+});
+
+// --- passwords (scrypt, per-user salt) -------------------------------------
+export function hashPassword(pw: string): string {
+  const salt = randomBytes(16);
+  const hash = scryptSync(pw, salt, 32);
+  return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
+}
+
+export function verifyPassword(pw: string, stored: string | null): boolean {
+  if (!stored) return false;
+  const [scheme, saltB64, hashB64] = stored.split('$');
+  if (scheme !== 'scrypt' || !saltB64 || !hashB64) return false;
+  const expected = Buffer.from(hashB64, 'base64');
+  const actual = scryptSync(pw, Buffer.from(saltB64, 'base64'), expected.length);
+  return timingSafeEqual(expected, actual);
+}
+
+// --- opaque bearer tokens: only a SHA-256 of the token is stored ------------
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+export function issueToken(db: DB, userId: string, kind: 'web' | 'eval' | 'mcp' = 'web'): string {
+  const token = `tg_${randomBytes(32).toString('base64url')}`;
+  const now = new Date();
+  const exp = new Date(now.getTime() + config.sessionTtlDays * 86400_000);
+  db.prepare('INSERT INTO sessions (token_hash,user_id,kind,created_at,expires_at) VALUES (?,?,?,?,?)')
+    .run(sha256(token), userId, kind, now.toISOString(), exp.toISOString());
+  return token;
+}
+
+export function revokeToken(db: DB, token: string): void {
+  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+}
+
+export function userFromToken(db: DB, token: string | undefined | null): User | null {
+  if (!token) return null;
+  const row = db.prepare(
+    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > ?`,
+  ).get(sha256(token), new Date().toISOString()) as UserRow | undefined;
+  return row ? toUser(row) : null;
+}
+
+export function bearerFrom(header: string | undefined): string | null {
+  if (!header) return null;
+  const m = /^Bearer\s+(\S+)$/i.exec(header.trim());
+  return m ? m[1]! : null;
+}
+
+// --- profile ----------------------------------------------------------------
+export interface ProfileInput {
+  name?: unknown; address?: unknown; city?: unknown; diet?: unknown; allergens?: unknown; budget?: unknown;
+}
+
+export function validateProfile(p: ProfileInput, partial = false) {
+  const out: Partial<Pick<User, 'name' | 'address' | 'city' | 'diet' | 'allergens' | 'budget'>> = {};
+  if (p.city !== undefined || !partial) {
+    const city = normalizeCity(typeof p.city === 'string' ? p.city : undefined);
+    if (!city) throw new AppError('INVALID_PROFILE', `city must be one of: ${Object.keys(CITY_CENTERS).join(', ')}`);
+    out.city = city;
+  }
+  if (p.diet !== undefined || !partial) {
+    const diet = normalizeDiet(p.diet ?? 'veg');
+    if (!diet) throw new AppError('INVALID_PROFILE', 'diet must be one of veg, jain, eggetarian, nonveg');
+    out.diet = diet;
+  }
+  if (p.allergens !== undefined) {
+    if (!Array.isArray(p.allergens)) throw new AppError('INVALID_PROFILE', 'allergens must be an array');
+    // Known allergens are normalised ("peanuts" -> "peanut"). Unknown ones (e.g. "sesame")
+    // are kept as free text and enforced by dish-name matching, never silently dropped.
+    const norm: string[] = normalizeAllergens(p.allergens);
+    for (const a of p.allergens as unknown[]) {
+      if (typeof a !== 'string' || normalizeAllergens([a]).length) continue;
+      const free = a.trim().toLowerCase();
+      if (/^[a-z][a-z _-]{1,29}$/.test(free) && !norm.includes(free)) norm.push(free);
+    }
+    out.allergens = norm;
+  } else if (!partial) out.allergens = [];
+  if (p.budget !== undefined || !partial) {
+    const b = p.budget === undefined ? 500 : Number(p.budget);
+    if (!Number.isFinite(b) || b < 50 || b > 100000) throw new AppError('INVALID_PROFILE', 'budget must be between 50 and 100000');
+    out.budget = Math.round(b);
+  }
+  if (p.name !== undefined) out.name = String(p.name).slice(0, 80);
+  if (p.address !== undefined) out.address = String(p.address).slice(0, 200);
+  return out;
+}
+
+export function createUser(
+  db: DB,
+  input: ProfileInput & { email?: string | null; password?: string | null; isEval?: boolean },
+): User {
+  const prof = validateProfile(input);
+  const city = prof.city!;
+  const center = CITY_CENTERS[city]!;
+  let email: string | null = null;
+  let pwHash: string | null = null;
+  if (!input.isEval) {
+    email = String(input.email ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError('INVALID_EMAIL', 'A valid email is required');
+    const pw = String(input.password ?? '');
+    if (pw.length < 8) throw new AppError('WEAK_PASSWORD', 'Password must be at least 8 characters');
+    const exists = db.prepare('SELECT 1 FROM users WHERE email = ?').get(email);
+    if (exists) throw new AppError('EMAIL_TAKEN', 'An account with this email already exists', 409);
+    pwHash = hashPassword(pw);
+  }
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO users (id,email,password_hash,name,address,city,lat,lng,diet,allergens,budget,is_eval,created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    id, email, pwHash, prof.name ?? (input.isEval ? 'Eval User' : 'Twiggy User'),
+    prof.address ?? `${city} city centre`, city, center.lat, center.lng,
+    prof.diet!, JSON.stringify(prof.allergens ?? []), prof.budget!, input.isEval ? 1 : 0, new Date().toISOString(),
+  );
+  return getUser(db, id)!;
+}
+
+export function getUser(db: DB, id: string): User | null {
+  const r = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
+  return r ? toUser(r) : null;
+}
+
+export function login(db: DB, email: string, password: string): { user: User; token: string } {
+  const r = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email).trim().toLowerCase()) as UserRow | undefined;
+  // Always run scrypt so response time does not reveal whether the email exists.
+  const ok = verifyPassword(String(password), r?.password_hash ?? 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+  if (!r || !ok) throw new AppError('INVALID_CREDENTIALS', 'Email or password is incorrect', 401);
+  return { user: toUser(r), token: issueToken(db, r.id, 'web') };
+}
+
+export function updateProfile(db: DB, userId: string, input: ProfileInput): User {
+  const p = validateProfile(input, true);
+  const cur = getUser(db, userId)!;
+  const city = p.city ?? cur.city;
+  const center = CITY_CENTERS[city]!;
+  db.prepare(
+    `UPDATE users SET name=?, address=?, city=?, lat=?, lng=?, diet=?, allergens=?, budget=? WHERE id=?`,
+  ).run(
+    p.name ?? cur.name, p.address ?? cur.address, city,
+    city === cur.city ? cur.lat : center.lat, city === cur.city ? cur.lng : center.lng,
+    p.diet ?? cur.diet, JSON.stringify(p.allergens ?? cur.allergens), p.budget ?? cur.budget, userId,
+  );
+  return getUser(db, userId)!;
+}
+
+export const publicProfile = (u: User) => ({
+  id: u.id, email: u.email, name: u.name, address: u.address, city: u.city,
+  diet: u.diet, allergens: u.allergens, budget: u.budget,
+});

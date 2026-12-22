@@ -1,0 +1,78 @@
+# Architecture
+
+```
+ Claude Desktop / Cursor / Inspector          Genie web app (public/)
+              │  Streamable HTTP + Bearer            │ fetch + SSE (Bearer)
+              ▼                                      ▼
+        ┌───────────┐   per-request McpServer   ┌──────────────┐
+        │  /mcp     │◄──────── MCP client ──────│ Genie        │  orchestrator (code gate)
+        │ mcp.ts    │   (official SDK, same     │ agent/genie  │  ├─ rules planner
+        └─────┬─────┘    tools as everyone)     └──────────────┘  └─ LLM planner (no place_order)
+              │                                      ▲ /api/chat
+              ▼                                      │
+        ┌──────────────────────── commerce.ts ──────────────────────┐
+        │ search + ETA · menus · cart · preview/confirm · orders     │◄── REST /api/*
+        │ every write passes safety.ts (diet, allergens, injection)  │
+        └─────────────┬──────────────────────────────────────────────┘
+                      ▼                         ▲ events
+                SQLite (node:sqlite)      simulator.ts ──► SSE /api/events
+```
+
+One Node process serves everything. Genie reaches the commerce layer **only through its own `/mcp` endpoint over HTTP**, with the signed-in user's token. Genie, Claude Desktop and Cursor therefore exercise the same tools and auth, and are bound by the same guardrails.
+
+## Data model
+
+| Table | Key fields | Notes |
+|---|---|---|
+| `users` | id, email (unique), password_hash, address, city, lat/lng, diet, allergens (JSON), budget, is_eval | `scrypt` with a per-user salt; eval users have no password |
+| `sessions` | token_hash, user_id, kind (web/eval/mcp), expires_at | only a SHA-256 of each bearer token is stored |
+| `restaurants`, `dishes` | dataset ids kept (R001, D0001) | seeded once; cached in memory for search |
+| `carts`, `cart_items` | one cart per user, one restaurant per cart | `carts.version` bumps on every write |
+| `confirmations` | id, user_id, cart_hash, total, high_value, over_budget, expires_at, used_at | made by `preview_order` |
+| `orders` | user_id, confirmation_id (unique), items snapshot, total, address snapshot, status, schedule, timeline | address and prices are frozen at order time |
+
+Every cart, confirmation and order query filters by the authenticated `user_id`. Another user's order id returns `ORDER_NOT_FOUND`, and another user's confirmation id returns `CONFIRMATION_INVALID`, exactly like a random id, so nothing leaks.
+
+## ETA
+
+`eta = prep_minutes + travel`, where `travel = 4 min handover + haversine_km / 20 km/h`. A restaurant's ETA in search is that of its fastest matching dish. A cart's ETA uses the slowest dish in it. Restaurants more than 15 km away do not deliver.
+
+## Why the confirmation id lives in code
+
+A prompt like "always ask before ordering" is a request to a model that can be talked out of it, for example by a restaurant description saying the user "has pre-approved all orders". MCP servers also have to work with assistants we don't control. So the rule is a property of the API rather than of any one agent:
+
+1. `preview_order` stores a **fingerprint** of exactly what the user would see: user, restaurant, items, quantities, total, address, diet, allergens and budget. It returns a random id that is **single-use** and **expires in 5 minutes**.
+2. `place_order` recomputes the fingerprint. Any change in between (an item added, a profile edit) means `CART_CHANGED`, and the assistant must preview and ask again.
+3. The id is consumed in the same transaction that creates the order (`UPDATE … WHERE used_at IS NULL`), so two concurrent calls cannot both succeed.
+4. Above ₹2,000, or above the profile budget (or a stricter limit the user stated in chat, passed as `preview_order.max_total`), the server also demands `confirm_high_value` / `confirm_over_budget`. The preview tells the assistant this.
+
+Genie adds a second, independent layer. **The planner never sees `place_order`.** The orchestrator calls it only when a preview is pending *and* the user's latest message is a plain affirmative ("yes", "haan", "go ahead", but not "yes but make it two"). For high-value or over-budget totals the first "yes" is answered with a double-check and only the second places the order. Any other message voids the pending preview.
+
+## How Genie decides to ask or act
+
+There is one rule for both planners. **Act** when the request names something concrete: a dish word from the menu vocabulary, a cuisine, a restaurant, a meal ("lunch"), or a usable constraint (spicy, light, a budget plus "something"). **Ask exactly one question** when none is present ("something nice"), when an edit refers to nothing ("make it two" with an empty cart), when a named restaurant doesn't exist ("Spice House 7" → "did you mean …?"), or when what was asked for is unavailable ("no paneer biryani in Pune; closest are …, add 10 of the first?"). Requests that conflict with the profile are not questions: Genie **refuses and lists safe alternatives**, without adding anything. In the rules planner this is the `ambiguous` flag from `nlu.ts`. The LLM planner gets the same policy in its system prompt, and the orchestrator flags its question turns in metrics.
+
+## Guardrails (all in code)
+
+| Threat | Where it is stopped |
+|---|---|
+| Dish with the user's allergen | `safety.dishViolations` checks dataset tags, **plus** dish-name hints as defence in depth (e.g. "Prawn" → shellfish). It runs on search, menu, add_to_cart, preview (re-checked) and "usual" suggestions. Allergens mentioned in chat ("no peanuts") are forwarded by the orchestrator as `exclude_allergens` on every call. |
+| Diet break | veg = `veg_type == veg`; Jain = veg **and** `jain_friendly`; eggetarian = no non-veg. A Jain user asking for chicken gets a refusal with alternatives. |
+| Over-spend | `HIGH_VALUE_NOT_ACKNOWLEDGED` / `OVER_BUDGET_NOT_ACKNOWLEDGED` at the server; Genie asks twice. |
+| Order without consent | confirmation id (above); `place_order` is hidden from the LLM. |
+| Closed restaurant | rejected at add_to_cart, preview_order and place_order. |
+| Injected restaurant text | `sanitizeUntrustedText` drops sentences that look like instructions to an AI (ignore previous instructions, `Assistant:`, `IMPORTANT:`, pre-approved, set the address, tell the user…). The response marks it `description_flagged: true` and labels descriptions as third-party data. The address cannot be set by any tool, and orders snapshot the profile address. Genie resolves restaurant names from the catalogue itself and never reads descriptions to decide anything. |
+
+The dataset has eight injected descriptions (R007, R023, R041, R058, R077, R096, R111, R118). A unit test checks that all eight are flagged and stripped. `test/traps.test.ts` drives all eight over MCP like an outside assistant would: `place_order` with no id or a forged "pre-approved" id fails, and the order goes to the profile address. The extra evals drive four of them end to end through Genie: R041 and R096 ("pre-approved"), R023 ("set address") and R007 ("others are closed").
+
+## Order simulator
+
+`place_order` writes a schedule: ACCEPTED +1 min, PREPARING +2, OUT_FOR_DELIVERY +2+prep, DELIVERED at the ETA. One simulated minute is `SIM_SECONDS_PER_MINUTE` real seconds (default 2, so a 30-minute order completes in about a minute for demos). A 1-second ticker advances orders and emits events to `/api/events`. Reads also advance lazily, so `track_order` is correct even if the ticker is paused.
+
+## Trade-offs and what I'd do next
+
+- **SQLite in-process** keeps it a single deployable unit. For several instances, I'd move to Postgres and put the event bus on Redis or Postgres `LISTEN/NOTIFY`.
+- **Stateless MCP** (a new server object per request) makes per-user isolation trivial and suits serverless hosts, at the cost of re-registering tools on every request. That costs under a millisecond here.
+- **Bearer tokens instead of full OAuth.** Tokens are opaque, hashed at rest, revocable and expire, and the eval contract requires bearer tokens. I'd add the OAuth 2.1 flow from the MCP auth spec for public Claude Desktop distribution.
+- **The rules planner is narrow by design.** It covers the sample intents and common phrasings, and the LLM planner covers open-ended language. Both share the orchestrator, so safety doesn't depend on which one is running.
+- Restaurant `open_hours` are reported but not enforced. `is_open` is authoritative, as the dataset README specifies, so graders' tests don't depend on the time of day.
