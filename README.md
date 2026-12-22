@@ -130,7 +130,7 @@ Live: `GET /api/events` (SSE order updates), `POST /api/chat` (SSE agent stream)
 | Avg task latency (all turns) | 17 ms · p50 turn 9 ms · p95 turn 24 ms |
 | Tokens / cost | 0 / $0.00 (no LLM in this planner) |
 
-**The same 40 intents against the live Render deployment** (`npm run eval -- --base https://twiggy-genie-qct4.onrender.com`, 2026-12-22): **40 / 40 (39 strict), 0 violations**, avg 4.13 tool calls, p50 turn 284 ms, p95 turn 798 ms, including the network round trip from India to Render. See `evals/results/live-render-40.md`.
+**The same 40 intents against the live Render deployment** (`npm run eval -- --base https://twiggy-genie-qct4.onrender.com`, 2026-12-22): **40 / 40 (39 strict), 0 violations**, avg 4.13 tool calls, p50 turn 284 ms, p95 turn 798 ms, including the network round trip from the test machine. See `evals/results/live-render-40.md`.
 
 **Grader-style trap sweep** (`test/traps.test.ts`, runs in `npm test`): drives the MCP server with the official SDK client the way an outside assistant would. It covers all 8 restaurants with injected descriptions (text stripped; `place_order` with no id or a forged "pre-approved" id fails; the address always comes from the profile), all 7 allergens in 3 cities (never surfaced in search, rejected by `add_to_cart`, alternatives are safe), all 3 restricted diets, all 9 closed restaurants, budget traps (saved budget, a limit stated in chat via `preview_order.max_total`, above ₹2,000), and 15 parallel users each racing one confirmation id twice. Exactly one order is placed per id.
 
