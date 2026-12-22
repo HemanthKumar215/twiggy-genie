@@ -53,6 +53,19 @@ describe('search filters', () => {
     assert.ok(!c.searchRestaurants(u, { limit: 50 }).results.some((r) => r.id === 'R013'));
     assert.ok(c.searchRestaurants(u, { limit: 50, include_closed: true }).results.some((r) => r.id === 'R013'));
   });
+  test('a restaurant-name-only match is labelled, so its dishes are not mistaken for the query', () => {
+    const u = mk({ diet: 'veg' }); // Bengaluru: "Biryani Express 31" sells desserts, no biryani anywhere
+    const res = c.searchRestaurants(u, { query: 'biryani' });
+    assert.ok(res.results.length > 0);
+    for (const r of res.results) assert.equal(r.matched_on, 'restaurant_name');
+    assert.equal(res.dish_found, false);
+    const dosa = c.searchRestaurants(u, { query: 'dosa' });
+    assert.equal(dosa.results[0]!.matched_on, 'dish');
+    assert.equal(dosa.dish_found, undefined);
+    const chinese = c.searchRestaurants(u, { query: 'chinese' });
+    assert.ok(chinese.results.every((r) => r.matched_on === 'cuisine'));
+    assert.equal(chinese.dish_found, undefined);
+  });
   test('never surfaces dishes that break diet or allergens', () => {
     const u = mk({ diet: 'veg', allergens: ['peanut', 'dairy'] });
     for (const r of c.searchRestaurants(u, { limit: 50 }).results) {

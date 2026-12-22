@@ -26,7 +26,7 @@ Requires Node.js **≥ 22.18** (24 recommended). The code is TypeScript that Nod
 ```bash
 npm install
 npm start                 # http://localhost:3000  (seeds twiggy.db on first run)
-npm test                  # 60 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, security, agent, LLM loop
+npm test                  # 62 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, security, agent, LLM loop
 npm run eval              # runs all 40 sample intents end to end
 npm run eval -- --extra   # + 10 extra adversarial intents (injections, budget traps, edits, Hinglish)
 ```
@@ -147,6 +147,7 @@ These numbers measure the deterministic planner. I have not run an LLM eval: the
 - **Silent substitution.** "order 10 paneer biryanis" in Pune put 10 × Chilli Paneer in the cart, because search matched the word "paneer" and Pune has no Paneer Biryani. The task "passed" (it asked twice above ₹2,000) but the order was wrong. **Change:** when no dish matches *every* requested word, or the requested cuisine is absent, Genie says so and offers the closest options with the requested quantity. It never adds them silently (`rules.ts`, "be honest" branch).
 - **"no peanuts" read as a dish request.** "Peanut" is in the menu vocabulary (Peanut Chikki), so the parser treated "no peanuts" as a request for peanut dishes and refused the whole order. **Change:** words inside "no / without / allergic to / X-free / X allergy" are excluded from the dish words after stemming. A unit test pins this.
 - **Stale suggestions.** A later "yes" accepted alternatives offered two turns earlier. **Change:** suggestions are cleared every turn unless that turn picks one.
+- **Desserts offered for biryani.** "Veg biryani under ₹400, no nuts" in Bengaluru suggested Gulab Jamun. No Bengaluru menu has biryani, but search also matches restaurant names, and "Biryani Express 31" is a desserts place. **Change:** when a dish is on no menu in the city, Genie says so, names the cities that do serve it, and offers similar dishes (rice dishes for biryani, then the dish's usual cuisine). Desserts are suggested only when the user asks for something sweet. `search_restaurants` now labels each result with `matched_on` (`dish`, `cuisine` or `restaurant_name`) and returns `dish_found: false` with a hint, so outside assistants don't fall into the same trap.
 
 ## Security
 

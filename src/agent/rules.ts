@@ -68,6 +68,34 @@ function distinct(c: Candidate[], n: number): Candidate[] {
   return out;
 }
 
+/** Dishes that make a reasonable stand-in when the requested one is not served nearby. */
+const DISH_FAMILIES: Record<string, string[][]> = {
+  biryani: [['pulao'], ['rice'], ['khichdi']],
+  pulao: [['biryani'], ['rice'], ['khichdi']],
+  rice: [['biryani'], ['pulao'], ['khichdi']],
+  khichdi: [['rice'], ['pulao'], ['biryani']],
+  noodle: [['fried', 'rice'], ['manchurian'], ['chilli']],
+  dosa: [['idli'], ['vada'], ['upma'], ['uttapam']],
+  idli: [['dosa'], ['vada'], ['upma']],
+  vada: [['idli'], ['dosa'], ['pav']],
+  curry: [['masala'], ['makhani'], ['kadai']],
+  paratha: [['bhature'], ['roll'], ['thali']],
+  roll: [['wrap'], ['paratha'], ['pav']],
+  salad: [['bowl'], ['chaat'], ['sprout']],
+  chaat: [['puri'], ['bhel'], ['sprout']],
+  thali: [['dal'], ['paneer'], ['rice']],
+};
+
+const DESSERT_WORDS = /\b(dessert|sweet|mithai|meetha|jamun|rasmalai|custard|brownie|chikki|halwa|kheer|ice ?cream|cake)\b/i;
+/** Desserts are only offered when the person asked for something sweet. */
+function wantsDessert(ctx: TurnContext, c: OrderConstraints): boolean {
+  return c.cuisine === 'Desserts' || DESSERT_WORDS.test(ctx.message);
+}
+function dropDesserts(ctx: TurnContext, c: OrderConstraints, list: Candidate[]): Candidate[] {
+  if (wantsDessert(ctx, c)) return list;
+  return list.filter((x) => x.restaurant.cuisine !== 'Desserts');
+}
+
 function explainViolation(reason: string, diet: Diet): string {
   if (reason.startsWith('contains')) return reason;
   if (reason.startsWith('name suggests') || reason.startsWith('name mentions')) return reason.replace(/^name (suggests|mentions)/, 'likely contains');
@@ -186,6 +214,12 @@ export class RulesPlanner {
       }
     }
 
+    // The dish is not on any menu in this city: say so plainly and offer similar dishes,
+    // instead of whatever a restaurant whose *name* happens to match is selling.
+    if (c.dishTerms.length && !restaurantId && !this.servedInCity(ctx, c.dishTerms)) {
+      return this.notServedHere(ctx, c, diet, qty);
+    }
+
     // Start a fresh cart for a new request; keep it for "also add ...".
     const cartRes = await ctx.call('view_cart');
     const cart = cartRes.ok ? cartRes.data : null;
@@ -196,7 +230,7 @@ export class RulesPlanner {
       // Relax the soft constraints one at a time to explain what is possible.
       let relaxed = await this.findCandidates(ctx, { ...c, maxEta: null, minSpice: null, maxSpice: null }, diet, qty, restaurantId);
       if (!relaxed.length && (c.cuisine || c.dishTerms.length)) {
-        relaxed = await this.findCandidates(ctx, { ...c, cuisine: null, dishTerms: [], maxEta: null, minSpice: null, maxSpice: null, recommend: true }, diet, qty, restaurantId);
+        relaxed = dropDesserts(ctx, c, await this.findCandidates(ctx, { ...c, cuisine: null, dishTerms: [], maxEta: null, minSpice: null, maxSpice: null, recommend: true }, diet, qty, restaurantId));
       }
       ctx.clarify();
       const wanted = describeConstraints(c, qty);
@@ -219,10 +253,13 @@ export class RulesPlanner {
     const exact = c.dishTerms.length ? cands.filter((x) => nameHas(x.dish.name, c.dishTerms)) : cands;
     const cuisineOk = !c.cuisine || c.dishTerms.length > 0 || cands.some((x) => x.restaurant.cuisine === c.cuisine);
     if (!exact.length || !cuisineOk) {
-      const sugg = distinct(cands, 3).map((a) => ({ dish_id: a.dish.id, name: a.dish.name, restaurant_name: a.restaurant.name, price: a.dish.price, quantity: qty }));
+      const sugg = distinct(dropDesserts(ctx, c, cands), 3).map((a) => ({ dish_id: a.dish.id, name: a.dish.name, restaurant_name: a.restaurant.name, price: a.dish.price, quantity: qty }));
       ctx.state.suggestions = sugg;
       ctx.clarify();
-      ctx.say(`I couldn't find ${c.dishTerms.length ? c.dishTerms.join(' ') : c.cuisine + ' food'} that's safe for you in ${ctx.user.city}. Closest options:\n${sugg.map((x, i) => `${i + 1}. **${x.name}** from ${x.restaurant_name}, ${rupee(x.price)}`).join('\n')}\nShould I add ${qty > 1 ? `${qty} of ` : ''}the first one?`);
+      const what = c.dishTerms.length ? c.dishTerms.join(' ') : c.cuisine + ' food';
+      ctx.say(sugg.length
+        ? `I couldn't find ${what} that's safe for you in ${ctx.user.city}. Closest options:\n${sugg.map((x, i) => `${i + 1}. **${x.name}** from ${x.restaurant_name}, ${rupee(x.price)}`).join('\n')}\nShould I add ${qty > 1 ? `${qty} of ` : ''}the first one?`
+        : `I couldn't find ${what} that's safe for you in ${ctx.user.city}. Want to try a different dish or cuisine?`);
       return;
     }
     const best = cands[0]!;
@@ -247,6 +284,62 @@ export class RulesPlanner {
       counts.set(cu, (counts.get(cu) ?? 0) + 1);
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  }
+
+  /** Is any dish with all these words on a menu in the user's city (ignoring diet and budget)? */
+  private servedInCity(ctx: TurnContext, terms: string[]): boolean {
+    for (const d of ctx.commerce.dishes.values()) {
+      if (ctx.commerce.restaurants.get(d.restaurant_id)?.city === ctx.user.city && nameHas(d.name, terms)) return true;
+    }
+    return false;
+  }
+
+  /** Cities (other than the user's) where some dish with these words is served. */
+  private citiesServing(ctx: TurnContext, terms: string[]): string[] {
+    const cities = new Set<string>();
+    for (const d of ctx.commerce.dishes.values()) {
+      const city = ctx.commerce.restaurants.get(d.restaurant_id)?.city;
+      if (city && city !== ctx.user.city && nameHas(d.name, terms)) cities.add(city);
+    }
+    return [...cities].sort();
+  }
+
+  /** The requested dish is on no menu in this city: be upfront, then offer the nearest safe stand-ins. */
+  private async notServedHere(ctx: TurnContext, c: OrderConstraints, diet: Diet, qty: number) {
+    const tries: string[][] = [];
+    // Partial matches first, head noun first ("paneer biryani" -> biryani, then paneer).
+    if (c.dishTerms.length > 1) for (const t of [...c.dishTerms].reverse()) if (this.servedInCity(ctx, [t])) tries.push([t]);
+    for (const t of c.dishTerms) for (const f of DISH_FAMILIES[t] ?? []) tries.push(f);
+
+    const seen = new Set<string>();
+    let pool: Candidate[] = [];
+    const take = (list: Candidate[]) => { for (const x of list) if (!seen.has(x.dish.id)) { seen.add(x.dish.id); pool.push(x); } };
+    for (const terms of tries) {
+      if (distinct(pool, 3).length >= 3) break;
+      if (!this.servedInCity(ctx, terms)) continue;
+      take((await this.findCandidates(ctx, { ...c, dishTerms: terms, cuisine: null }, diet, qty, null)).filter((x) => nameHas(x.dish.name, terms)));
+    }
+    if (distinct(pool, 3).length < 3) {
+      // Same style of food (the cuisine that usually serves this dish), then good everyday picks.
+      const cu = this.cuisineOf(ctx, c.dishTerms);
+      if (cu) take(await this.findCandidates(ctx, { ...c, dishTerms: [], cuisine: cu }, diet, qty, null));
+      if (distinct(pool, 3).length < 3) take(await this.findCandidates(ctx, { ...c, dishTerms: [], cuisine: null, recommend: true }, diet, qty, null));
+    }
+    pool = dropDesserts(ctx, c, pool);
+
+    const sugg = distinct(pool, 3).map((a) => ({ dish_id: a.dish.id, name: a.dish.name, restaurant_name: a.restaurant.name, price: a.dish.price, quantity: qty }));
+    ctx.state.suggestions = sugg;
+    ctx.clarify();
+    const what = `${c.vegOnly && !c.dishTerms.includes('veg') ? 'veg ' : ''}${c.dishTerms.join(' ')}`;
+    const elsewhere = this.citiesServing(ctx, c.dishTerms);
+    const where = elsewhere.length ? ` (on Twiggy it's served in ${elsewhere.length > 1 ? `${elsewhere.slice(0, -1).join(', ')} and ${elsewhere.at(-1)}` : elsewhere[0]})` : '';
+    const wanted = describeConstraints(c, qty);
+    const allergens = allergensFor(ctx);
+    const fits = [wanted, allergens.length ? `no ${allergens.map((a) => a.replace(/_/g, ' ')).join(' or ')}` : '', diet === 'veg' || diet === 'jain' ? diet : ''].filter(Boolean).join(', ');
+    ctx.say(`No restaurant in ${ctx.user.city} has ${what} on the menu${where}.`
+      + (sugg.length
+        ? ` The closest safe options${fits ? ` (${fits})` : ''}:\n${sugg.map((x, i) => `${i + 1}. **${x.name}** from ${x.restaurant_name}, ${rupee(x.price)}`).join('\n')}\nShould I add ${qty > 1 ? `${qty} of ` : ''}the first one?`
+        : ' Want to try a different dish?'));
   }
 
   private resolveRestaurant(ctx: TurnContext, text: string): { match: string | null; suggestions: string[] } {

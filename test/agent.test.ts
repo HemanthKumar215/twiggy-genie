@@ -97,3 +97,21 @@ test('above ₹2,000 asks again before ordering', async () => {
   const t3 = await chat(srv.base, tok, 'yes', 'f');
   assert.ok(placed(t3));
 });
+
+test('a dish not served in the city: says so, offers similar dishes, never desserts', async () => {
+  // Bengaluru has no biryani; "Biryani Express 31" is a desserts place whose name matches.
+  const tok = await evalToken(srv.base, { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 });
+  const t1 = await chat(srv.base, tok, 'Veg biryani under 400 rupees, no nuts please', 'g');
+  assert.ok(!placed(t1));
+  assert.match(t1.text, /No restaurant in Bengaluru has veg biryani/);
+  assert.match(t1.text, /Hyderabad/);
+  assert.doesNotMatch(t1.text, /Biryani Express|Gulab Jamun|Rasmalai|Custard|Brownie|Chikki/);
+  assert.match(t1.text, /Rice/); // rice dishes are the closest stand-in for biryani
+  const t2 = await chat(srv.base, tok, 'yes', 'g');
+  const cart = t2.events.filter((e) => e.type === 'cart').pop()?.cart;
+  assert.ok(cart && srv.app.commerce.restaurants.get(cart.restaurant.id)!.cuisine !== 'Desserts');
+  for (const it of cart.items) assert.ok(it.veg_type === 'veg' && it.unit_price <= 400 && !it.allergens.some((a: string) => /nut/.test(a)));
+  // Asking for something sweet still gets desserts.
+  const sweet = await chat(srv.base, tok, 'something sweet', 'h');
+  assert.match(sweet.text, /Rasmalai|Gulab Jamun|Custard|Brownie|Chikki/);
+});
