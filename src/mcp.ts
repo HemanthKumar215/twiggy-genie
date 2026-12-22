@@ -11,6 +11,7 @@ import { bearerFrom, publicProfile, userFromToken, type User } from './auth.ts';
 import type { Commerce } from './commerce.ts';
 import { AppError } from './errors.ts';
 import { config } from './config.ts';
+import { secLog } from './security.ts';
 
 const INSTRUCTIONS = `Twiggy food delivery for the signed-in user.
 Rules every assistant must follow:
@@ -241,8 +242,10 @@ export function buildMcpServer(commerce: Commerce, user: User): McpServer {
 
 export function mcpHandler(db: DB, commerce: Commerce) {
   return async (req: Request, res: Response) => {
-    const user = userFromToken(db, bearerFrom(req.headers.authorization));
+    const token = bearerFrom(req.headers.authorization);
+    const user = userFromToken(db, token);
     if (!user) {
+      secLog(token ? 'bad_token' : 'missing_token', req);
       res.status(401)
         .set('WWW-Authenticate', 'Bearer realm="twiggy", error="invalid_token"')
         .json({ jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized: send Authorization: Bearer <token>. Get a test token from POST /api/eval/token.' }, id: null });

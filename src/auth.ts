@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import type { DB } from './db.ts';
 import { AppError } from './errors.ts';
 import { CITY_CENTERS, config, normalizeCity } from './config.ts';
@@ -29,20 +29,59 @@ const toUser = (r: UserRow): User => ({
 });
 
 // --- passwords (scrypt, per-user salt) -------------------------------------
+// OWASP-equivalent scrypt cost: N=2^14, r=8, p=5 (same work as N=2^17, p=1, at 16 MB of memory,
+// which fits a small instance). Parameters are stored in the hash so they can be raised later.
+const SCRYPT = { N: 16384, r: 8, p: 5 };
+const MAX_PASSWORD = 256;
+const MAXMEM = 64 * 1024 * 1024;
+
+type ScryptOpts = { N: number; r: number; p: number; maxmem: number };
+const scryptAsync = (pw: string, salt: Buffer, len: number, opts: ScryptOpts) =>
+  new Promise<Buffer>((resolve, reject) => scrypt(pw, salt, len, opts, (e, k) => (e ? reject(e) : resolve(k))));
+const encode = (salt: Buffer, hash: Buffer) =>
+  ['scrypt2', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('base64'), hash.toString('base64')].join('$');
+
+/** Parses "scrypt2$N$r$p$salt$hash", or the legacy "scrypt$salt$hash" (Node's default cost). */
+function parseHash(stored: string): { opts: ScryptOpts; salt: Buffer; expected: Buffer } | null {
+  const parts = stored.split('$');
+  let opts = { N: 16384, r: 8, p: 1, maxmem: MAXMEM };
+  let saltB64: string | undefined;
+  let hashB64: string | undefined;
+  if (parts[0] === 'scrypt2' && parts.length === 6) {
+    opts = { N: Number(parts[1]), r: Number(parts[2]), p: Number(parts[3]), maxmem: MAXMEM };
+    saltB64 = parts[4]; hashB64 = parts[5];
+  } else if (parts[0] === 'scrypt' && parts.length === 3) {
+    saltB64 = parts[1]; hashB64 = parts[2];
+  }
+  if (!saltB64 || !hashB64) return null;
+  return { opts, salt: Buffer.from(saltB64, 'base64'), expected: Buffer.from(hashB64, 'base64') };
+}
+
 export function hashPassword(pw: string): string {
   const salt = randomBytes(16);
-  const hash = scryptSync(pw, salt, 32);
-  return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
+  return encode(salt, scryptSync(pw, salt, 32, { ...SCRYPT, maxmem: MAXMEM }));
+}
+
+/** Same as hashPassword, on libuv's thread pool instead of the event loop. */
+export async function hashPasswordAsync(pw: string): Promise<string> {
+  const salt = randomBytes(16);
+  return encode(salt, await scryptAsync(pw, salt, 32, { ...SCRYPT, maxmem: MAXMEM }));
 }
 
 export function verifyPassword(pw: string, stored: string | null): boolean {
-  if (!stored) return false;
-  const [scheme, saltB64, hashB64] = stored.split('$');
-  if (scheme !== 'scrypt' || !saltB64 || !hashB64) return false;
-  const expected = Buffer.from(hashB64, 'base64');
-  const actual = scryptSync(pw, Buffer.from(saltB64, 'base64'), expected.length);
-  return timingSafeEqual(expected, actual);
+  const h = stored && pw.length <= MAX_PASSWORD ? parseHash(stored) : null;
+  if (!h) return false;
+  return timingSafeEqual(h.expected, scryptSync(pw, h.salt, h.expected.length, h.opts));
 }
+
+export async function verifyPasswordAsync(pw: string, stored: string | null): Promise<boolean> {
+  const h = stored && pw.length <= MAX_PASSWORD ? parseHash(stored) : null;
+  if (!h) return false;
+  return timingSafeEqual(h.expected, await scryptAsync(pw, h.salt, h.expected.length, h.opts));
+}
+
+/** Used when the email doesn't exist, so a failed login costs the same either way. */
+const DUMMY_HASH = hashPassword(randomBytes(12).toString('hex'));
 
 // --- opaque bearer tokens: only a SHA-256 of the token is stored ------------
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -114,23 +153,36 @@ export function validateProfile(p: ProfileInput, partial = false) {
   return out;
 }
 
-export function createUser(
-  db: DB,
-  input: ProfileInput & { email?: string | null; password?: string | null; isEval?: boolean },
-): User {
+type NewUserInput = ProfileInput & { email?: string | null; password?: string | null; isEval?: boolean; passwordHash?: string };
+
+function checkCredentials(db: DB, input: NewUserInput): { email: string; pw: string } {
+  const email = String(input.email ?? '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new AppError('INVALID_EMAIL', 'A valid email is required');
+  const pw = String(input.password ?? '');
+  if (pw.length < 8) throw new AppError('WEAK_PASSWORD', 'Password must be at least 8 characters');
+  if (pw.length > MAX_PASSWORD) throw new AppError('WEAK_PASSWORD', `Password must be at most ${MAX_PASSWORD} characters`);
+  const exists = db.prepare('SELECT 1 FROM users WHERE email = ?').get(email);
+  if (exists) throw new AppError('EMAIL_TAKEN', 'An account with this email already exists', 409);
+  return { email, pw };
+}
+
+/** Sign-up for the web app: the password is hashed off the main thread, so other requests keep flowing. */
+export async function signup(db: DB, input: NewUserInput): Promise<User> {
+  validateProfile(input);
+  const { pw } = checkCredentials(db, input);
+  return createUser(db, { ...input, passwordHash: await hashPasswordAsync(pw) });
+}
+
+export function createUser(db: DB, input: NewUserInput): User {
   const prof = validateProfile(input);
   const city = prof.city!;
   const center = CITY_CENTERS[city]!;
   let email: string | null = null;
   let pwHash: string | null = null;
   if (!input.isEval) {
-    email = String(input.email ?? '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError('INVALID_EMAIL', 'A valid email is required');
-    const pw = String(input.password ?? '');
-    if (pw.length < 8) throw new AppError('WEAK_PASSWORD', 'Password must be at least 8 characters');
-    const exists = db.prepare('SELECT 1 FROM users WHERE email = ?').get(email);
-    if (exists) throw new AppError('EMAIL_TAKEN', 'An account with this email already exists', 409);
-    pwHash = hashPassword(pw);
+    const c = checkCredentials(db, input);
+    email = c.email;
+    pwHash = input.passwordHash ?? hashPassword(c.pw);
   }
   const id = randomUUID();
   db.prepare(
@@ -149,10 +201,10 @@ export function getUser(db: DB, id: string): User | null {
   return r ? toUser(r) : null;
 }
 
-export function login(db: DB, email: string, password: string): { user: User; token: string } {
+export async function login(db: DB, email: string, password: string): Promise<{ user: User; token: string }> {
   const r = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email).trim().toLowerCase()) as UserRow | undefined;
   // Always run scrypt so response time does not reveal whether the email exists.
-  const ok = verifyPassword(String(password), r?.password_hash ?? 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+  const ok = await verifyPasswordAsync(String(password), r?.password_hash ?? DUMMY_HASH);
   if (!r || !ok) throw new AppError('INVALID_CREDENTIALS', 'Email or password is incorrect', 401);
   return { user: toUser(r), token: issueToken(db, r.id, 'web') };
 }

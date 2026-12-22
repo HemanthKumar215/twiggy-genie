@@ -3,13 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import type { DB } from './db.ts';
 import {
-  bearerFrom, createUser, issueToken, login, publicProfile, revokeToken, updateProfile, userFromToken, type User,
+  bearerFrom, createUser, issueToken, login, signup, publicProfile, revokeToken, updateProfile, userFromToken, type User,
 } from './auth.ts';
 import { Commerce } from './commerce.ts';
 import { AppError } from './errors.ts';
 import { config } from './config.ts';
 import { mcpHandler } from './mcp.ts';
 import { Genie, type GenieEvent } from './agent/genie.ts';
+import { clientKey, rateLimit, secLog, securityHeaders } from './security.ts';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -17,38 +18,22 @@ declare module 'express-serve-static-core' {
   interface Request { user?: User; token?: string }
 }
 
-/** Tiny fixed-window rate limiter for auth endpoints. */
-function rateLimit(max: number, windowMs: number) {
-  const hits = new Map<string, { n: number; reset: number }>();
-  return (req: Request, res: Response, next: NextFunction) => {
-    const key = `${req.ip}:${req.path}`;
-    const now = Date.now();
-    const e = hits.get(key);
-    if (!e || e.reset < now) hits.set(key, { n: 1, reset: now + windowMs });
-    else if (++e.n > max) {
-      res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many requests, slow down.' } });
-      return;
-    }
-    next();
-  };
-}
-
 export function createApp(db: DB, commerce = new Commerce(db)) {
   const app = express();
   const genie = new Genie(commerce);
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(securityHeaders);
+  // Broad per-client ceilings; tighter limits sit on the routes that need them.
+  app.use('/api', rateLimit('api', 600, 60_000, clientKey));
+  app.use('/mcp', rateLimit('mcp', 600, 60_000, clientKey));
   app.use(express.json({ limit: '100kb' }));
-  app.use((_req, res, next) => {
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Referrer-Policy', 'no-referrer');
-    next();
-  });
 
   const auth = (req: Request, res: Response, next: NextFunction) => {
     const token = bearerFrom(req.headers.authorization);
     const user = userFromToken(db, token);
     if (!user) {
+      secLog(token ? 'bad_token' : 'missing_token', req);
       res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: { code: 'UNAUTHORIZED', message: 'Sign in first' } });
       return;
     }
@@ -68,7 +53,7 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   });
 
   // ---------------------------------------------------------- eval contract
-  app.post('/api/eval/token', rateLimit(120, 60_000), h((req) => {
+  app.post('/api/eval/token', rateLimit('eval_token', 120, 60_000), h((req) => {
     if (!config.evalTokenEnabled) throw new AppError('DISABLED', 'Eval tokens are disabled on this deployment', 404);
     const b = req.body ?? {};
     const user = createUser(db, {
@@ -79,14 +64,19 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   }));
 
   // ---------------------------------------------------------- auth + profile
-  app.post('/api/auth/signup', rateLimit(20, 60_000), h((req, res) => {
-    const user = createUser(db, req.body ?? {});
+  app.post('/api/auth/signup', rateLimit('signup', 20, 60_000), h(async (req, res) => {
+    const user = await signup(db, req.body ?? {});
     res.status(201);
     return { token: issueToken(db, user.id, 'web'), user: publicProfile(user) };
   }));
-  app.post('/api/auth/login', rateLimit(20, 60_000), h((req) => {
-    const { user, token } = login(db, req.body?.email, req.body?.password);
-    return { token, user: publicProfile(user) };
+  app.post('/api/auth/login', rateLimit('login', 20, 60_000), h(async (req) => {
+    try {
+      const { user, token } = await login(db, req.body?.email, req.body?.password);
+      return { token, user: publicProfile(user) };
+    } catch (e) {
+      if (e instanceof AppError && e.code === 'INVALID_CREDENTIALS') secLog('login_failed', req);
+      throw e;
+    }
   }));
   app.post('/api/auth/logout', auth, h((req) => { revokeToken(db, req.token!); return { ok: true }; }));
   app.get('/api/me', auth, h((req) => publicProfile(req.user!)));
@@ -125,7 +115,14 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   app.post('/api/orders/:id/cancel', auth, h((req) => commerce.cancelOrder(req.user!, String(req.params.id))));
 
   /** Live order updates (G3), streamed as server-sent events. Read with fetch so the token stays in a header. */
+  const openStreams = new Map<string, number>();
   app.get('/api/events', auth, (req, res) => {
+    const uid = req.user!.id;
+    if ((openStreams.get(uid) ?? 0) >= 5) {
+      res.status(429).json({ error: { code: 'TOO_MANY_STREAMS', message: 'Close another tab first.' } });
+      return;
+    }
+    openStreams.set(uid, (openStreams.get(uid) ?? 0) + 1);
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     const userId = req.user!.id;
@@ -134,11 +131,15 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
     };
     commerce.events.on('order', onOrder);
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
-    req.on('close', () => { clearInterval(ping); commerce.events.off('order', onOrder); });
+    req.on('close', () => {
+      clearInterval(ping); commerce.events.off('order', onOrder);
+      const n = (openStreams.get(uid) ?? 1) - 1;
+      if (n > 0) openStreams.set(uid, n); else openStreams.delete(uid);
+    });
   });
 
   // ---------------------------------------------------------- Genie chat (streams SSE)
-  app.post('/api/chat', auth, async (req, res) => {
+  app.post('/api/chat', auth, rateLimit('chat', 30, 60_000, clientKey), async (req, res) => {
     const message = String(req.body?.message ?? '').slice(0, 2000);
     const sessionId = String(req.body?.session_id ?? 'default').slice(0, 64);
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
@@ -161,11 +162,18 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   // ---------------------------------------------------------- MCP
   app.all('/mcp', mcpHandler(db, commerce));
 
+  app.use('/api', (_req, res) => { res.status(404).json({ error: { code: 'NOT_FOUND', message: 'No such endpoint' } }); });
   app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof AppError) { res.status(err.status).json(err.toJSON()); return; }
     if (err instanceof SyntaxError) { res.status(400).json({ error: { code: 'BAD_JSON', message: 'Malformed JSON body' } }); return; }
+    // Body-parser and similar errors carry a 4xx status (e.g. 413 body too large): pass it on, without internals.
+    const status = (err as { status?: number })?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      res.status(status).json({ error: { code: status === 413 ? 'BODY_TOO_LARGE' : 'BAD_REQUEST', message: 'Request rejected' } });
+      return;
+    }
     console.error(err);
     res.status(500).json({ error: { code: 'INTERNAL', message: 'Internal error' } });
   });

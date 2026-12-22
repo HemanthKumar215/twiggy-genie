@@ -7,6 +7,11 @@ const db = getDb(config.dbPath);
 const { app, commerce } = createApp(db);
 startSimulator(commerce);
 
+// Housekeeping: expired bearer tokens are deleted hourly (they are already rejected once expired).
+const purge = () => db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());
+purge();
+setInterval(purge, 3600_000).unref();
+
 app.listen(config.port, () => {
   console.log(`Twiggy Genie listening on http://localhost:${config.port}`);
   console.log(`  MCP endpoint: http://localhost:${config.port}/mcp  (Bearer token from POST /api/eval/token)`);

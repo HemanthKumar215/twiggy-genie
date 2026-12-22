@@ -63,12 +63,21 @@ export class Genie {
   private state(userId: string, sessionId: string): SessionState {
     const k = this.key(userId, sessionId);
     let s = this.sessions.get(k);
+    if (!s && this.sessions.size >= 5000) this.pruneSessions();
     if (!s || Date.now() - s.updatedAt > SESSION_IDLE_MS) {
       s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, updatedAt: Date.now() };
       this.sessions.set(k, s);
     }
     s.updatedAt = Date.now();
     return s;
+  }
+
+  /** Drops idle sessions, then the oldest ones, so memory stays bounded however many users chat. */
+  private pruneSessions() {
+    const now = Date.now();
+    for (const [k, s] of this.sessions) if (now - s.updatedAt > SESSION_IDLE_MS) this.sessions.delete(k);
+    const extra = this.sessions.size - 4000;
+    if (extra > 0) [...this.sessions.entries()].sort((x, y) => x[1].updatedAt - y[1].updatedAt).slice(0, extra).forEach(([k]) => this.sessions.delete(k));
   }
 
   reset(userId: string, sessionId: string) { this.sessions.delete(this.key(userId, sessionId)); }
