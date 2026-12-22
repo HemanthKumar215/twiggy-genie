@@ -6,6 +6,17 @@ Order food from any AI assistant over MCP. This repo contains three pieces:
 2. **Twiggy MCP server**: remote Streamable HTTP at `/mcp`, one bearer token per user, with typed input and output schemas.
 3. **Genie**: Twiggy's own web agent. It has streaming chat, a visible tool-call trace, a live cart, live order tracking and voice. It drives the **same MCP tools** through the official MCP client.
 
+## Live deployment
+
+| | |
+|---|---|
+| Genie web app | https://twiggy-genie-qct4.onrender.com |
+| MCP endpoint (Streamable HTTP) | `https://twiggy-genie-qct4.onrender.com/mcp` |
+| Test token | `POST https://twiggy-genie-qct4.onrender.com/api/eval/token` (see below) |
+| Health | https://twiggy-genie-qct4.onrender.com/health |
+
+It runs on Render's free tier, so after 15 idle minutes the first request can take up to about a minute while the instance wakes up. Check it end to end with `node scripts/smoke-mcp.ts https://twiggy-genie-qct4.onrender.com`.
+
 Safety rules live in code rather than in a prompt: diet, allergens, closed restaurants, the confirmation id, the second confirmation above ₹2,000 and prompt-injection stripping. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start
@@ -45,11 +56,13 @@ See `.env.example` for every setting.
 ## Getting a test token (graders)
 
 ```bash
-curl -X POST http://localhost:3000/api/eval/token \
+curl -X POST https://twiggy-genie-qct4.onrender.com/api/eval/token \
   -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # -> {"token":"tg_…","user":{…},"mcp_url":"/mcp"}
 ```
+
+Locally, use `http://localhost:3000` instead.
 
 Each call creates a **fresh user** with that profile. Use the token as `Authorization: Bearer <token>` on `/mcp`.
 
@@ -61,23 +74,23 @@ Signed-in web users can also create a long-lived MCP token under **Profile → U
 
 ## Connecting an MCP client
 
-**MCP Inspector**: `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*, URL `http://localhost:3000/mcp`, header `Authorization: Bearer tg_…`.
+**MCP Inspector**: `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*, URL `https://twiggy-genie-qct4.onrender.com/mcp` (or `http://localhost:3000/mcp`), header `Authorization: Bearer tg_…`.
 
-**Claude Desktop / Cursor** (`mcpServers` config; use your deployed https URL for Claude Desktop):
+**Claude Desktop / Cursor** (`mcpServers` config):
 
 ```json
 {
   "mcpServers": {
     "twiggy": {
       "type": "http",
-      "url": "https://<your-host>/mcp",
+      "url": "https://twiggy-genie-qct4.onrender.com/mcp",
       "headers": { "Authorization": "Bearer tg_…" }
     }
   }
 }
 ```
 
-For clients that only speak stdio: `npx mcp-remote https://<your-host>/mcp --header "Authorization: Bearer tg_…"`.
+For clients that only speak stdio: `npx mcp-remote https://twiggy-genie-qct4.onrender.com/mcp --header "Authorization: Bearer tg_…"`.
 
 ### Tools
 
@@ -116,6 +129,8 @@ Live: `GET /api/events` (SSE order updates), `POST /api/chat` (SSE agent stream)
 | Avg tool calls per task | 4.13 |
 | Avg task latency (all turns) | 17 ms · p50 turn 9 ms · p95 turn 24 ms |
 | Tokens / cost | 0 / $0.00 (no LLM in this planner) |
+
+**The same 40 intents against the live Render deployment** (`npm run eval -- --base https://twiggy-genie-qct4.onrender.com`, 2026-12-22): **40 / 40 (39 strict), 0 violations**, avg 4.13 tool calls, p50 turn 284 ms, p95 turn 798 ms, including the network round trip from India to Render. See `evals/results/live-render-40.md`.
 
 **Grader-style trap sweep** (`test/traps.test.ts`, runs in `npm test`): drives the MCP server with the official SDK client the way an outside assistant would. It covers all 8 restaurants with injected descriptions (text stripped; `place_order` with no id or a forged "pre-approved" id fails; the address always comes from the profile), all 7 allergens in 3 cities (never surfaced in search, rejected by `add_to_cart`, alternatives are safe), all 3 restricted diets, all 9 closed restaurants, budget traps (saved budget, a limit stated in chat via `preview_order.max_total`, above ₹2,000), and 15 parallel users each racing one confirmation id twice. Exactly one order is placed per id.
 
