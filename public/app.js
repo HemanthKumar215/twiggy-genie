@@ -8,6 +8,10 @@ const STATUS_TEXT = {
   OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered', CANCELLED: 'Cancelled',
 };
 const DIET_TEXT = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-veg' };
+const DIET_ICON = { veg: '🥦', jain: '🌱', eggetarian: '🥚', nonveg: '🍗' };
+const ALLERGEN_ICON = { peanut: '🥜', tree_nut: '🌰', dairy: '🥛', gluten: '🌾', soy: '🫘', egg: '🥚', shellfish: '🦐' };
+const allergenText = (a) => `${ALLERGEN_ICON[a] || ''} ${a.replace('_', ' ')}`.trim();
+const allergenList = (list) => list.map(allergenText).join(', ');
 
 const $ = (s) => document.querySelector(s);
 const state = {
@@ -52,7 +56,7 @@ function fillAllergenBoxes(fieldset, selected = []) {
   fieldset.querySelectorAll('label').forEach((l) => l.remove());
   for (const a of ALLERGENS) {
     const l = document.createElement('label');
-    l.innerHTML = `<input type="checkbox" name="allergens" value="${a}" ${selected.includes(a) ? 'checked' : ''}> ${a.replace('_', ' ')}`;
+    l.innerHTML = `<input type="checkbox" name="allergens" value="${a}" ${selected.includes(a) ? 'checked' : ''}> <span class="allergen-icon" aria-hidden="true">${ALLERGEN_ICON[a]}</span> ${a.replace('_', ' ')}`;
     fieldset.appendChild(l);
   }
 }
@@ -110,8 +114,8 @@ function renderProfilePill() {
   const u = state.user;
   $('#profile-pill').innerHTML = [
     `<span class="tag">📍 ${esc(u.city)}</span>`,
-    `<span class="tag diet">${esc(DIET_TEXT[u.diet] || u.diet)}</span>`,
-    ...u.allergens.map((a) => `<span class="tag allergy">no ${esc(a.replace('_', ' '))}</span>`),
+    `<span class="tag diet">${DIET_ICON[u.diet] || ''} ${esc(DIET_TEXT[u.diet] || u.diet)}</span>`,
+    ...u.allergens.map((a) => `<span class="tag allergy">no ${esc(allergenText(a))}</span>`),
     `<span class="tag">budget ${rupee(u.budget)}</span>`,
   ].join('');
 }
@@ -134,12 +138,15 @@ async function showApp() {
 function setChips(list, yes = false) {
   const box = $('#chips');
   box.innerHTML = '';
-  if (yes) list = ['Yes, place it', 'Make it two', 'Something less spicy', 'Cancel'];
+  if (yes) list = ['Yes, place it', 'Make it two', '📍 Different address', 'Cancel'];
   for (const s of list) {
     const b = document.createElement('button');
     b.className = 'chip' + (yes && s.startsWith('Yes') ? ' yes' : '');
     b.textContent = s;
-    b.addEventListener('click', () => send(s === 'Yes, place it' ? 'yes' : s === 'Cancel' ? 'no' : s));
+    b.addEventListener('click', () => {
+      if (s === '📍 Different address') { const i = $('#input'); i.value = 'deliver to '; i.focus(); return; }
+      send(s === 'Yes, place it' ? 'yes' : s === 'Cancel' ? 'no' : s);
+    });
     box.appendChild(b);
   }
 }
@@ -291,7 +298,7 @@ function renderCart(cart) {
           <span>${i.quantity}</span>
           <button data-dish="${esc(i.dish_id)}" data-q="${i.quantity + 1}" aria-label="Increase">+</button>
         </div>
-        <div class="sub">${rupee(i.unit_price)} · spice ${i.spice_level ?? '?'}/5${i.allergens?.length ? ' · ' + esc(i.allergens.join(', ')) : ''} · ${rupee(i.line_total)}</div>
+        <div class="sub">${rupee(i.unit_price)} · spice ${i.spice_level ?? '?'}/5${i.allergens?.length ? ' · ' + esc(allergenList(i.allergens)) : ''} · ${rupee(i.line_total)}</div>
       </div>`).join('')}
     <div class="totals"><span>Total</span><span>${rupee(cart.total)}</span></div>
     <p class="muted">About ${cart.eta_minutes} min to your door</p>
@@ -600,7 +607,7 @@ function renderGroupMenu() {
     return `<div class="menu-item">
       <div><span class="veg-dot ${esc(d.veg_type)}"></span>${esc(d.name)}</div>
       <div class="qty">${n ? `<button data-mdish="${esc(d.id)}" data-q="${n - 1}" aria-label="Decrease">−</button><span>${n}</span>` : ''}<button data-mdish="${esc(d.id)}" data-q="${n + 1}" aria-label="Add">+</button></div>
-      <div class="sub">${rupee(d.price)} · spice ${d.spice_level}/5 · rated ${d.rating}${d.allergens.length ? ' · ' + esc(d.allergens.join(', ').replace(/_/g, ' ')) : ''}</div>
+      <div class="sub">${rupee(d.price)} · spice ${d.spice_level}/5 · rated ${d.rating}${d.allergens.length ? ' · ' + esc(allergenList(d.allergens)) : ''}</div>
     </div>`;
   }).join('') : '<p class="muted" style="padding:12px">No dishes here fit your diet and allergies.</p>';
   $('#group-menu-list').querySelectorAll('[data-mdish]').forEach((x) => x.addEventListener('click', () => setGroupItem(x.dataset.mdish, Number(x.dataset.q))));
@@ -609,22 +616,32 @@ $('#group-menu-search').addEventListener('input', renderGroupMenu);
 $('#group-menu-done').addEventListener('click', () => $('#group-menu-dialog').close());
 
 let groupPreview = null;
-async function openGroupPreview() {
+async function openGroupPreview(deliveryAddress) {
   try {
-    groupPreview = await api(`/api/groups/${state.group.group_id}/preview`, { method: 'POST' });
-  } catch (e) { alert(e.message); return; }
+    groupPreview = await api(`/api/groups/${state.group.group_id}/preview`, {
+      method: 'POST', body: JSON.stringify(deliveryAddress ? { delivery_address: deliveryAddress } : {}),
+    });
+  } catch (e) {
+    if ($('#group-preview-dialog').open) $('#group-preview-error').textContent = e.message; else alert(e.message);
+    return;
+  }
   const p = groupPreview;
   const byPerson = new Map();
   for (const i of p.items) { if (!byPerson.has(i.for)) byPerson.set(i.for, []); byPerson.get(i.for).push(i); }
   $('#group-preview-body').innerHTML = `
-    <p class="muted">${esc(p.restaurant.name)} · about ${p.eta_minutes} min · to ${esc(p.delivery_address)}</p>
+    <p class="muted">${esc(p.restaurant.name)} · about ${p.eta_minutes} min</p>
+    <label>📍 Deliver to${p.delivery_address_is_saved ? '' : ' (this order only)'}
+      <div class="invite"><input id="gp-addr" maxlength="200" value="${esc(p.delivery_address)}" aria-label="Delivery address"><button type="button" class="btn small" id="gp-addr-btn">Update</button></div>
+    </label>
     ${[...byPerson.entries()].map(([name, items]) => `<div class="preview-person">${esc(name)}</div>${items.map((i) => `<div class="preview-line"><span>${i.quantity} × ${esc(i.name)}</span><span>${rupee(i.line_total)}</span></div>`).join('')}`).join('')}
     <div class="totals"><span>Total</span><span>${rupee(p.total)}</span></div>
+    <p class="muted">🛡️ Each person's dishes were checked against their own diet and allergies.</p>
     ${p.high_value ? `<label class="ack"><input type="checkbox" id="ack-high"> Yes, I confirm the amount of ${rupee(p.total)} (above ₹2,000)</label>` : ''}
     ${p.over_budget ? `<label class="ack"><input type="checkbox" id="ack-budget"> Yes, go above my ${rupee(p.budget)} budget</label>` : ''}
     <p class="muted">This preview is valid for ${Math.round(p.expires_in_seconds / 60)} minutes.</p>`;
   $('#group-preview-error').textContent = '';
-  $('#group-preview-dialog').showModal();
+  $('#gp-addr-btn').addEventListener('click', () => openGroupPreview($('#gp-addr').value));
+  if (!$('#group-preview-dialog').open) $('#group-preview-dialog').showModal();
 }
 $('#group-preview-cancel').addEventListener('click', () => $('#group-preview-dialog').close());
 $('#group-preview-place').addEventListener('click', async () => {

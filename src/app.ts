@@ -109,7 +109,7 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   app.delete('/api/cart', auth, h((req) => commerce.clearCart(req.user!)));
 
   // ---------------------------------------------------------- orders
-  app.post('/api/orders/preview', auth, h((req) => commerce.previewOrder(req.user!, { max_total: req.body?.max_total })));
+  app.post('/api/orders/preview', auth, h((req) => commerce.previewOrder(req.user!, { max_total: req.body?.max_total, delivery_address: req.body?.delivery_address })));
   app.post('/api/orders', auth, h((req, res) => { res.status(201); return commerce.placeOrder(req.user!, req.body ?? {}); }));
   app.get('/api/orders', auth, h((req) => commerce.listOrders(req.user!)));
   app.get('/api/orders/history', auth, h((req) => commerce.orderHistory(req.user!)));
@@ -151,7 +151,7 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
     return { ...out, invite_url: `/?join=${encodeURIComponent(out.invite_code)}` };
   }));
   app.post('/api/groups/:id/cancel', auth, h((req) => groups.cancel(String(req.params.id), req.user!)));
-  app.post('/api/groups/:id/preview', auth, h((req) => groups.preview(String(req.params.id), req.user!)));
+  app.post('/api/groups/:id/preview', auth, h((req) => groups.preview(String(req.params.id), req.user!, { delivery_address: req.body?.delivery_address })));
   app.post('/api/groups/:id/order', auth, h((req, res) => {
     res.status(201);
     return groups.place(String(req.params.id), req.user!, req.body ?? {});

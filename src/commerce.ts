@@ -9,7 +9,7 @@ import type { User } from './auth.ts';
 import { AppError } from './errors.ts';
 import { config, normalizeCity } from './config.ts';
 import { etaMinutes, haversineKm, travelMinutes } from './geo.ts';
-import { dishViolations, normalizeAllergens, sanitizeUntrustedText } from './safety.ts';
+import { cleanAddress, dishViolations, normalizeAllergens, sanitizeUntrustedText } from './safety.ts';
 
 export interface Restaurant {
   id: string; name: string; city: string; cuisine: string; description: string;
@@ -53,8 +53,16 @@ export interface MenuParams {
 export type OrderItem = { dish_id: string; name: string; quantity: number; unit_price: number; line_total: number; for?: string; yours?: boolean };
 export type ConfirmInput = { confirmation_id?: string; confirm_high_value?: boolean; confirm_over_budget?: boolean };
 export type ConfirmationRow = {
-  id: string; user_id: string; cart_hash: string; total: number; high_value: number; over_budget: number; expires_at: string; used_at: string | null;
+  id: string; user_id: string; cart_hash: string; total: number; high_value: number; over_budget: number;
+  address: string | null; expires_at: string; used_at: string | null;
 };
+
+/** The address for one order: the one given for this order, else the saved profile address. */
+export function deliveryAddressFor(user: User, given?: unknown): string {
+  const a = cleanAddress(given);
+  if (a === '') throw new AppError('INVALID_ADDRESS', 'A delivery address must be 5 to 200 characters on one line', 400);
+  return a ?? user.address;
+}
 
 export type OrderView = {
   order_id: string;
@@ -425,17 +433,21 @@ export class Commerce {
   }
 
   /** Fingerprint of everything a confirmation id vouches for. Any change invalidates it. */
-  private cartHash(user: User, cart: ReturnType<Commerce['viewCart']>): string {
+  private cartHash(user: User, cart: ReturnType<Commerce['viewCart']>, address: string): string {
     const payload = JSON.stringify({
       u: user.id, r: cart.restaurant?.id, i: cart.items.map((i) => [i.dish_id, i.quantity]),
-      t: cart.total, a: user.address, d: user.diet, al: [...user.allergens].sort(), b: user.budget,
+      t: cart.total, a: address, d: user.diet, al: [...user.allergens].sort(), b: user.budget,
     });
     return createHash('sha256').update(payload).digest('hex');
   }
 
   // ---------------------------------------------------------------- confirmation flow
-  /** max_total: a spending limit the user stated in conversation; the stricter of it and the profile budget applies. */
-  previewOrder(user: User, opts: { max_total?: number } = {}) {
+  /**
+   * max_total: a spending limit the user stated in conversation; the stricter of it and the profile budget applies.
+   * delivery_address: where this one order goes (defaults to the saved profile address; the profile is not changed).
+   */
+  previewOrder(user: User, opts: { max_total?: number; delivery_address?: unknown } = {}) {
+    const address = deliveryAddressFor(user, opts.delivery_address);
     const cart = this.viewCart(user);
     if (!cart.restaurant || !cart.items.length) throw new AppError('CART_EMPTY', 'Your cart is empty', 409);
     const r = this.restaurants.get(cart.restaurant.id)!;
@@ -447,7 +459,7 @@ export class Commerce {
     }
     const limit = opts.max_total !== undefined && Number.isFinite(Number(opts.max_total)) && Number(opts.max_total) > 0
       ? Math.min(user.budget, Number(opts.max_total)) : user.budget;
-    const { id, expires, high, over, required } = this.issueConfirmation(user, this.cartHash(user, cart), cart.total, limit);
+    const { id, expires, high, over, required } = this.issueConfirmation(user, this.cartHash(user, cart, address), cart.total, limit, address);
     return {
       confirmation_id: id,
       expires_at: expires,
@@ -458,7 +470,9 @@ export class Commerce {
       delivery_fee: cart.delivery_fee,
       total: cart.total,
       eta_minutes: cart.eta_minutes!,
-      delivery_address: user.address,
+      delivery_address: address,
+      delivery_address_is_saved: address === user.address,
+      checked_for: { diet: user.diet, allergens: user.allergens },
       high_value: high,
       over_budget: over,
       budget: limit,
@@ -473,13 +487,14 @@ export class Commerce {
     const c = this.loadConfirmation(user, input);
     const cart = this.viewCart(user);
     if (!cart.restaurant || !cart.items.length) throw new AppError('CART_EMPTY', 'Your cart is empty', 409);
-    if (this.cartHash(user, cart) !== c.cart_hash) {
+    const address = c.address ?? user.address;
+    if (this.cartHash(user, cart, address) !== c.cart_hash) {
       throw new AppError('CART_CHANGED', 'The cart changed after the preview. Call preview_order again and re-confirm with the user.', 409);
     }
     this.checkAcknowledgements(c, input);
     const items = cart.items.map((i) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity, unit_price: i.unit_price, line_total: i.line_total }));
     return this.commitOrder(user, c, {
-      restaurantId: cart.restaurant.id, items, total: cart.total, etaMinutes: cart.eta_minutes!,
+      restaurantId: cart.restaurant.id, items, total: cart.total, etaMinutes: cart.eta_minutes!, address,
       maxPrep: Math.max(...cart.items.map((i) => i.prep_minutes)),
       afterInsert: () => {
         this.db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(user.id);
@@ -493,15 +508,15 @@ export class Commerce {
   // fingerprint-bound confirmation id. The fingerprint is computed by the caller.
 
   /** Store a confirmation for `hash`. `limit` is the spending limit that triggers confirm_over_budget. */
-  issueConfirmation(user: User, hash: string, total: number, limit: number) {
+  issueConfirmation(user: User, hash: string, total: number, limit: number, address: string) {
     const high = total > config.highValueThreshold;
     const over = total > limit;
     const id = newId('cnf');
     const now = Date.now();
     const expires = iso(now + config.confirmationTtlSec * 1000);
     this.db.prepare(
-      `INSERT INTO confirmations (id,user_id,cart_hash,total,high_value,over_budget,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)`,
-    ).run(id, user.id, hash, total, high ? 1 : 0, over ? 1 : 0, iso(now), expires);
+      `INSERT INTO confirmations (id,user_id,cart_hash,total,high_value,over_budget,address,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+    ).run(id, user.id, hash, total, high ? 1 : 0, over ? 1 : 0, address, iso(now), expires);
     const required: string[] = [];
     if (high) required.push('confirm_high_value');
     if (over) required.push('confirm_over_budget');
@@ -533,7 +548,7 @@ export class Commerce {
 
   /** Consume the confirmation and write the order in one transaction (single use even under races). */
   commitOrder(user: User, c: ConfirmationRow, o: {
-    restaurantId: string; items: OrderItem[]; total: number; etaMinutes: number; maxPrep: number; afterInsert?: (orderId: string) => void;
+    restaurantId: string; items: OrderItem[]; total: number; etaMinutes: number; maxPrep: number; address: string; afterInsert?: (orderId: string) => void;
   }): OrderView {
     const r = this.restaurants.get(o.restaurantId)!;
     if (!r.is_open) throw new AppError('RESTAURANT_CLOSED', `${r.name} is closed and cannot take orders.`, 409);
@@ -553,7 +568,7 @@ export class Commerce {
       this.db.prepare(
         `INSERT INTO orders (id,user_id,restaurant_id,confirmation_id,items,total,address,status,eta_minutes,placed_at,schedule,timeline,updated_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ).run(orderId, user.id, r.id, c.id, JSON.stringify(o.items), o.total, user.address, 'PLACED', o.etaMinutes, iso(now),
+      ).run(orderId, user.id, r.id, c.id, JSON.stringify(o.items), o.total, o.address, 'PLACED', o.etaMinutes, iso(now),
         JSON.stringify(schedule), JSON.stringify([{ status: 'PLACED', at: iso(now) }]), iso(now));
       o.afterInsert?.(orderId);
       this.db.exec('COMMIT');

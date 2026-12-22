@@ -34,6 +34,7 @@ export interface SessionState {
   sessionJain: boolean;         // user asked for Jain food in this chat
   suggestions: Suggestion[];    // last alternatives offered, so "the first one" works
   lastAddedDishId: string | null;
+  deliveryAddress: string | null; // "deliver to ..." for this conversation's orders; null = saved address
   updatedAt: number;
 }
 

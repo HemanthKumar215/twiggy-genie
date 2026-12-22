@@ -12,7 +12,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { DB } from './db.ts';
 import { getUser, type User } from './auth.ts';
-import type { Commerce, ConfirmInput, OrderItem, OrderView } from './commerce.ts';
+import { deliveryAddressFor, type Commerce, type ConfirmInput, type OrderItem, type OrderView } from './commerce.ts';
 import { AppError } from './errors.ts';
 import { config } from './config.ts';
 import { etaMinutes } from './geo.ts';
@@ -299,11 +299,11 @@ export class Groups {
   }
 
   // ------------------------------------------------------------ checkout (host)
-  private fingerprint(g: GroupRow, host: User, lines: ReturnType<Groups['lines']>, total: number): string {
+  private fingerprint(g: GroupRow, host: User, lines: ReturnType<Groups['lines']>, total: number, address: string): string {
     return sha256(JSON.stringify({
       kind: 'group', g: g.id, u: host.id, r: g.restaurant_id,
       i: lines.map((l) => [l.user_id, l.dish_id, l.quantity, l.owner_profile]),
-      t: total, a: host.address, b: host.budget,
+      t: total, a: address, b: host.budget,
     }));
   }
 
@@ -327,9 +327,10 @@ export class Groups {
     return { g, r, lines, total, eta };
   }
 
-  preview(groupId: string, host: User) {
+  preview(groupId: string, host: User, opts: { delivery_address?: unknown } = {}) {
+    const address = deliveryAddressFor(host, opts.delivery_address);
     const { g, r, lines, total, eta } = this.checkoutState(groupId, host);
-    const c = this.commerce.issueConfirmation(host, this.fingerprint(g, host, lines, total), total, host.budget);
+    const c = this.commerce.issueConfirmation(host, this.fingerprint(g, host, lines, total, address), total, host.budget, address);
     const people = new Map<string, number>();
     for (const l of lines) people.set(l.for, (people.get(l.for) ?? 0) + l.line_total);
     return {
@@ -337,7 +338,7 @@ export class Groups {
       restaurant: { id: r.id, name: r.name },
       items: lines.map((l) => ({ for: l.for, dish_id: l.dish_id, name: l.name, quantity: l.quantity, unit_price: l.unit_price, line_total: l.line_total })),
       per_person: [...people.entries()].map(([name, subtotal]) => ({ name, subtotal })),
-      total, eta_minutes: eta, delivery_address: host.address,
+      total, eta_minutes: eta, delivery_address: address, delivery_address_is_saved: address === host.address,
       high_value: c.high, over_budget: c.over, budget: host.budget, required_acknowledgements: c.required,
     };
   }
@@ -345,13 +346,14 @@ export class Groups {
   place(groupId: string, host: User, input: ConfirmInput) {
     const { g, lines, total, eta } = this.checkoutState(groupId, host); // host-only, locked, all lines safe
     const c = this.commerce.loadConfirmation(host, input);
-    if (this.fingerprint(g, host, lines, total) !== c.cart_hash) {
+    const address = c.address ?? host.address;
+    if (this.fingerprint(g, host, lines, total, address) !== c.cart_hash) {
       throw new AppError('CART_CHANGED', 'The group order changed after the preview. Review it again.', 409);
     }
     this.commerce.checkAcknowledgements(c, input);
     const items: OrderItem[] = lines.map((l) => ({ dish_id: l.dish_id, name: l.name, quantity: l.quantity, unit_price: l.unit_price, line_total: l.line_total, for: l.for, yours: l.user_id === host.id }));
     const order = this.commerce.commitOrder(host, c, {
-      restaurantId: g.restaurant_id, items, total, etaMinutes: eta, maxPrep: Math.max(...lines.map((l) => l.prep_minutes)),
+      restaurantId: g.restaurant_id, items, total, etaMinutes: eta, maxPrep: Math.max(...lines.map((l) => l.prep_minutes)), address,
       afterInsert: (orderId) => {
         const res = this.db.prepare(`UPDATE group_orders SET status = 'ordered', order_id = ? WHERE id = ? AND status = 'locked'`).run(orderId, g.id);
         if (Number(res.changes) !== 1) throw new AppError('GROUP_CLOSED', 'This group order is no longer open for checkout', 409);

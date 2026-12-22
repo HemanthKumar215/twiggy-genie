@@ -1,6 +1,16 @@
 // Guardrails that live in code. Every cart write and every order goes through these
 // checks, whichever client is calling (Genie, Claude Desktop, Cursor, the REST API).
 
+/**
+ * A delivery address typed for one order: plain text, one line, 5 to 200 characters.
+ * It is shown back to the user and stored on the order, never interpreted.
+ */
+export function cleanAddress(v: unknown): string | null {
+  if (v === undefined || v === null || v === '') return null;
+  const s = String(v).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  return s.length >= 5 && s.length <= 200 ? s : '';
+}
+
 export const DIETS = ['veg', 'jain', 'eggetarian', 'nonveg'] as const;
 export type Diet = (typeof DIETS)[number];
 

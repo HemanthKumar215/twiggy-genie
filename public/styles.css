@@ -56,6 +56,7 @@ code, pre { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px;
 .allergens { border: 1px solid var(--line); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 12px; }
 .allergens legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
 .allergens label { flex-direction: row; align-items: center; gap: 5px; color: var(--ink); font-size: 13px; }
+.allergen-icon { font-size: 15px; line-height: 1; }
 .error { color: var(--brand-ink); font-size: 13px; min-height: 1em; margin: 8px 0 0; }
 
 /* ---------- app shell ---------- */

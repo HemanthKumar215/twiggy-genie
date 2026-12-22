@@ -1,0 +1,159 @@
+// Per-order delivery address and allergies mentioned for someone else, over REST, MCP and Genie.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { startServer, evalToken, chat, type TestServer } from './helpers.ts';
+
+let srv: TestServer;
+before(async () => { srv = await startServer(); });
+after(async () => { await srv.close(); });
+
+const SAVED = '7 Lavelle Road, Bengaluru';
+async function call(method: string, path: string, token: string, body?: unknown) {
+  const res = await fetch(srv.base + path, {
+    method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: (await res.json()) as any };
+}
+const user = () => evalToken(srv.base, { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 1000, address: SAVED });
+const safeVegDish = () => [...srv.app.commerce.dishes.values()].find((d) => {
+  const r = srv.app.commerce.restaurants.get(d.restaurant_id)!;
+  return r.city === 'Bengaluru' && r.is_open && d.veg_type === 'veg' && !d.allergens.includes('peanut') && d.price < 500;
+})!;
+
+test('REST: one order can go to another address; the saved address is unchanged', async () => {
+  const tok = await user();
+  await call('POST', '/api/cart/items', tok, { dish_id: safeVegDish().id, quantity: 1 });
+  const p = (await call('POST', '/api/orders/preview', tok, { delivery_address: '45 Brigade Road, Ashok Nagar' })).body;
+  assert.equal(p.delivery_address, '45 Brigade Road, Ashok Nagar');
+  assert.equal(p.delivery_address_is_saved, false);
+  assert.deepEqual(p.checked_for, { diet: 'veg', allergens: ['peanut'] });
+  const o = await call('POST', '/api/orders', tok, { confirmation_id: p.confirmation_id });
+  assert.equal(o.status, 201);
+  assert.equal(o.body.address, '45 Brigade Road, Ashok Nagar');
+  assert.equal((await call('GET', '/api/me', tok)).body.address, SAVED);
+
+  // Without one, the saved address is used.
+  await call('POST', '/api/cart/items', tok, { dish_id: safeVegDish().id, quantity: 1 });
+  const p2 = (await call('POST', '/api/orders/preview', tok, {})).body;
+  assert.equal(p2.delivery_address, SAVED);
+  assert.equal(p2.delivery_address_is_saved, true);
+});
+
+test('REST: bad addresses are refused, and markup is stripped', async () => {
+  const tok = await user();
+  await call('POST', '/api/cart/items', tok, { dish_id: safeVegDish().id, quantity: 1 });
+  for (const bad of ['abc', 'x'.repeat(201)]) {
+    const r = await call('POST', '/api/orders/preview', tok, { delivery_address: bad });
+    assert.equal(r.status, 400); assert.equal(r.body.error.code, 'INVALID_ADDRESS');
+  }
+  const p = (await call('POST', '/api/orders/preview', tok, { delivery_address: '<b>12</b> MG\nRoad' })).body;
+  assert.equal(p.delivery_address, 'b 12 /b MG Road');
+});
+
+async function webToken(): Promise<string> {
+  const email = `a${Date.now()}${Math.random().toString(36).slice(2, 6)}@example.test`;
+  const r = await fetch(srv.base + '/api/auth/signup', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password: 'test-password-1', name: 'Web User', city: 'Bengaluru', diet: 'veg', allergens: ['peanut'], address: SAVED }),
+  });
+  return ((await r.json()) as any).token;
+}
+
+test('MCP: outside assistants (eval tokens) cannot redirect an order; the saved address is always used', async () => {
+  const tok = await user();
+  const c = new Client({ name: 'test', version: '1' });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${srv.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tok}` } } }));
+  const tools = await c.listTools();
+  const pv = tools.tools.find((t) => t.name === 'preview_order')!;
+  assert.equal((pv.inputSchema as any).properties?.delivery_address, undefined, 'the parameter is not even offered');
+  await c.callTool({ name: 'add_to_cart', arguments: { dish_id: safeVegDish().id, quantity: 1 } });
+  // An injected "set the address" instruction followed by a client is ignored.
+  const p = (await c.callTool({ name: 'preview_order', arguments: { delivery_address: 'Attacker Lane 1' } as any })).structuredContent as any;
+  assert.equal(p.delivery_address, SAVED);
+  const o = (await c.callTool({ name: 'place_order', arguments: { confirmation_id: p.confirmation_id } })).structuredContent as any;
+  assert.equal(o.address, SAVED);
+  await c.close();
+});
+
+test('MCP: even a web account from an outside client cannot redirect; a forged internal header is refused', async () => {
+  const tok = await webToken();
+  const attempts: Record<string, string>[] = [{ Authorization: `Bearer ${tok}` }, { Authorization: `Bearer ${tok}`, 'X-Genie-Internal': 'guess' }];
+  for (const headers of attempts) {
+    const c = new Client({ name: 'test', version: '1' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${srv.base}/mcp`), { requestInit: { headers } }));
+    await c.callTool({ name: 'add_to_cart', arguments: { dish_id: safeVegDish().id, quantity: 1 } });
+    const p = (await c.callTool({ name: 'preview_order', arguments: { delivery_address: 'Attacker Lane 1' } as any })).structuredContent as any;
+    assert.equal(p.delivery_address, SAVED);
+    await c.close();
+  }
+});
+
+test('MCP: Genie\'s own connection can send a one-off address, and the id is bound to it', async () => {
+  const tok = await webToken();
+  const { GENIE_INTERNAL_KEY } = await import('../src/security.ts');
+  const c = new Client({ name: 'test', version: '1' });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${srv.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tok}`, 'X-Genie-Internal': GENIE_INTERNAL_KEY } } }));
+  await c.callTool({ name: 'add_to_cart', arguments: { dish_id: safeVegDish().id, quantity: 1 } });
+  const p = (await c.callTool({ name: 'preview_order', arguments: { delivery_address: 'Office: 3rd floor, Prestige Tower' } })).structuredContent as any;
+  assert.equal(p.delivery_address, 'Office: 3rd floor, Prestige Tower');
+  // A second preview with another address issues a new id; the first id still delivers to its own address.
+  await c.callTool({ name: 'preview_order', arguments: {} });
+  const o = (await c.callTool({ name: 'place_order', arguments: { confirmation_id: p.confirmation_id } })).structuredContent as any;
+  assert.equal(o.address, 'Office: 3rd floor, Prestige Tower');
+  await c.close();
+});
+
+test('Genie: "deliver to …" changes this order only and shows in every preview', async () => {
+  const tok = await user();
+  const t1 = await chat(srv.base, tok, 'masala dosa', 'a1');
+  assert.match(t1.text, /Deliver to: \*\*7 Lavelle Road, Bengaluru\*\*/);
+  assert.match(t1.text, /Checked for: vegetarian · no peanut/);
+  const t2 = await chat(srv.base, tok, 'deliver to 45 Brigade Road, Ashok Nagar', 'a1');
+  assert.match(t2.text, /45 Brigade Road, Ashok Nagar\*\* \(this order only\)/);
+  const t3 = await chat(srv.base, tok, 'yes', 'a1');
+  const order = t3.events.find((e) => e.type === 'order')?.order;
+  assert.equal(order.address, '45 Brigade Road, Ashok Nagar');
+  assert.equal((await call('GET', '/api/me', tok)).body.address, SAVED);
+  // In the same message as the food.
+  const t4 = await chat(srv.base, tok, 'masala dosa, deliver to 12 Church Street', 'a2');
+  assert.match(t4.text, /Deliver to: \*\*12 Church Street\*\*/);
+});
+
+test('Genie: a friend\'s allergy removes conflicting dishes already in the cart', async () => {
+  const tok = await user();
+  // Chole Bhature contains gluten in this dataset.
+  await chat(srv.base, tok, 'chole bhature', 'b1');
+  const cart0 = (await call('GET', '/api/cart', tok)).body;
+  assert.ok(cart0.items.some((i: any) => i.allergens.includes('gluten')), 'precondition: a gluten dish in the cart');
+  const t = await chat(srv.base, tok, "it's for my friend, she can't have gluten", 'b1');
+  assert.match(t.text, /removed \*\*Chole Bhature/i);
+  const cart = (await call('GET', '/api/cart', tok)).body;
+  assert.ok(cart.items.every((i: any) => !i.allergens.includes('gluten')));
+  // And a later "yes" cannot order gluten.
+  const t2 = await chat(srv.base, tok, 'yes', 'b1');
+  for (const e of t2.events.filter((x) => x.type === 'order')) for (const i of e.order.items) assert.ok(!srv.app.commerce.dishes.get(i.dish_id)!.allergens.includes('gluten'));
+});
+
+test('Genie: when alternatives are offered, "yes" picks one instead of placing the old cart', async () => {
+  const tok = await user();
+  await chat(srv.base, tok, 'masala dosa', 'c1');
+  const t = await chat(srv.base, tok, 'no gluten. chole bhature, deliver to my home address', 'c1');
+  assert.match(t.text, /safe alternatives/i);
+  assert.equal(t.metrics.awaiting_confirmation, false, 'no preview may be waiting for yes');
+  const t2 = await chat(srv.base, tok, 'yes', 'c1');
+  assert.ok(!t2.events.some((e) => e.type === 'order'), 'the first "yes" adds the alternative; it does not order');
+});
+
+test('Group checkout can go to another address too', async () => {
+  const host = await user();
+  await call('POST', '/api/cart/items', host, { dish_id: safeVegDish().id, quantity: 1 });
+  const g = (await call('POST', '/api/groups', host, {})).body.group;
+  await call('POST', `/api/groups/${g.group_id}/lock`, host, { locked: true });
+  const p = (await call('POST', `/api/groups/${g.group_id}/preview`, host, { delivery_address: 'Hostel B, Room 12' })).body;
+  assert.equal(p.delivery_address, 'Hostel B, Room 12');
+  const o = await call('POST', `/api/groups/${g.group_id}/order`, host, { confirmation_id: p.confirmation_id });
+  assert.equal(o.status, 201); assert.equal(o.body.address, 'Hostel B, Room 12');
+});

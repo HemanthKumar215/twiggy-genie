@@ -79,6 +79,8 @@ function extractAllergens(t: string): Allergen[] {
   const pats = [
     /\b(?:no|without|avoid|avoiding|minus|zero)\s+([a-z_ -]+?)(?=[,.;!?]|\s+(?:and|or|but|please|under|in|for|i\b|i'm|im|with)\b|$)/g,
     /\ballergic to\s+([a-z_ -]+?)(?=[,.;!?]|\s+(?:and|or|but|so|please)\b|$)/g,
+    // "she can't have dairy", "he doesn't eat egg", "cannot eat gluten"
+    /\b(?:can'?t|cannot|can not|doesn'?t|does not|don'?t|do not|shouldn'?t)\s+(?:have|eat|take|tolerate)\s+(?:any\s+)?([a-z_ -]+?)(?=[,.;!?]|\s+(?:and|or|but|so|please)\b|$)/g,
     /\b([a-z_]+)[- ]free\b/g,
     /\b([a-z_]+) allergy\b/g,
   ];
@@ -162,7 +164,7 @@ export function parse(msg: string, dishVocab: Set<string>): Parsed {
   // Dish words: vocabulary built from the menu names. Diet words and allergen phrases are not dish terms.
   const allergenSpans = new Set<string>();
 const stemW = (w: string) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
-  for (const m of t.matchAll(/\b(?:no|without|avoid|allergic to|allergy to)\s+([a-z]+)/g)) allergenSpans.add(stemW(m[1]!));
+  for (const m of t.matchAll(/\b(?:no|without|avoid|allergic to|allergy to|(?:can'?t|cannot|doesn'?t|don'?t) (?:have|eat))\s+([a-z]+)/g)) allergenSpans.add(stemW(m[1]!));
   for (const m of t.matchAll(/\b([a-z]+)[- ]free\b/g)) allergenSpans.add(stemW(m[1]!));
   for (const m of t.matchAll(/\b([a-z]+) allergy\b/g)) allergenSpans.add(stemW(m[1]!));
   const restWords = new Set((c.restaurantText ?? '').split(' '));
@@ -197,4 +199,18 @@ const stemW = (w: string) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss
   const hasSubject = c.dishTerms.length > 0 || c.cuisine !== null || c.restaurantText !== null || c.meal !== null
     || c.minSpice !== null || c.light || c.recommend || (c.maxTotal !== null && /\b(something|anything|food|meal|kuch)\b/.test(t));
   return { kind: 'order', add, c, ambiguous: !hasSubject };
+}
+
+/**
+ * "deliver to 45 Brigade Road" / "send it to my office, 12 MG Road" / "my address is ...":
+ * a delivery address for this order only. Returns the address ('saved' to go back to the
+ * saved one) and the rest of the message, so "masala dosa, deliver to X" still orders the dosa.
+ */
+export function extractAddress(message: string): { address: string | 'saved'; rest: string } | null {
+  const m = /(?:^|[\s,;.]+)(?:and\s+|please\s+)*(?:(?:deliver|send|bring|drop)(?:\s+(?:it|this|them|the order|my order|the food))?\s+(?:to|at)|(?:(?:my|the)\s+)?(?:delivery\s+)?address\s+(?:is|should be)|change\s+(?:the\s+)?address\s+to)\s*:?\s+(.+)$/i.exec(message);
+  if (!m) return null;
+  const rest = message.slice(0, m.index).replace(/[\s,;.]+$/, '').trim();
+  const raw = m[1]!.trim().replace(/[.!]+$/, '');
+  if (/^(?:my\s+)?(?:home|saved|usual|default|normal|profile|regular)(?:\s+address)?(?:\s+please)?$/i.test(raw)) return { address: 'saved', rest };
+  return { address: raw, rest };
 }

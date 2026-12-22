@@ -176,6 +176,17 @@ export class RulesPlanner {
     if (c.jain) ctx.state.sessionJain = true;
     const dietFood = (c.jain || c.vegOnly || c.allergens.length > 0) && /\b(food|meal|something|kuch|khana|dish)\b/i.test(ctx.message);
 
+    // "my friend can't have gluten" with dishes already in the cart: note it; the orchestrator
+    // re-checks the cart in code and shows a fresh preview.
+    if (ambiguous && (c.allergens.length || c.jain)) {
+      const cart = await ctx.call('view_cart');
+      if (cart.ok && cart.data.items.length) {
+        const what = [...c.allergens.map((x) => x.replace(/_/g, ' ')), ...(c.jain ? ['non-Jain ingredients'] : [])].join(', ');
+        ctx.say(`Noted: no ${what} in this order. I've re-checked your cart.`);
+        return;
+      }
+    }
+
     if (ambiguous && !dietFood) {
       ctx.clarify();
       ctx.say('Happy to help! What are you in the mood for: a dish or cuisine (say biryani, dosa or Chinese), and roughly what budget?');
@@ -421,7 +432,7 @@ export class RulesPlanner {
     if (e.code === 'DIFFERENT_RESTAURANT') {
       const r2 = await ctx.call('add_to_cart', { dish_id: dishId, quantity: qty, replace_cart: true,
         exclude_allergens: ctx.state.sessionAllergens.length ? ctx.state.sessionAllergens : undefined });
-      if (r2.ok) { ctx.state.lastAddedDishId = dishId; ctx.say('(That dish is from a different restaurant, so I started a new cart.)'); return true; }
+      if (r2.ok) { ctx.state.lastAddedDishId = dishId; ctx.say('(That dish is from a different restaurant, so I started a new cart.) '); return true; }
     }
     const alts = (e.details?.safe_alternatives ?? []) as Suggestion[];
     ctx.state.suggestions = alts;

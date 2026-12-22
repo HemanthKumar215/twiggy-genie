@@ -35,11 +35,19 @@ One Node process serves everything. Genie reaches the commerce layer **only thro
 
 Every cart, confirmation and order query filters by the authenticated `user_id`. Another user's order id returns `ORDER_NOT_FOUND`, and another user's confirmation id returns `CONFIRMATION_INVALID`, exactly like a random id, so nothing leaks.
 
+## Chat-time address and allergies
+
+The orchestrator (`genie.ts`), not the planner, handles both:
+
+- **"deliver to …"**: `extractAddress` in `nlu.ts` pulls the address out of the message and keeps the rest, so "masala dosa, deliver to 12 Church Street" still orders the dosa. The address is stored in the conversation and added to every `preview_order` call.
+- **"my friend can't have gluten"**: the allergy joins the conversation's allergens, which are forwarded on every search and add. Dishes already in the cart are re-checked with `dishViolations`, and conflicting ones are removed before the next preview.
+- **No stale "yes"**: when a turn offers alternatives, no preview is left waiting for "yes", so a "yes" picks the alternative instead of placing the old cart.
+
 ## Group orders
 
 Group orders reuse the personal-order safety machinery instead of copying it. `Commerce` exposes `issueConfirmation`, `loadConfirmation`, `checkAcknowledgements` and `commitOrder`, and both `placeOrder` and `Groups.place` go through them.
 
-A group confirmation is bound to a fingerprint of the group id, every `(member, dish, quantity)`, every member's diet and allergens, the total, and the host's address and budget. Because the fingerprints differ, a group id can't place a personal cart and a personal id can't place a group. The host must lock the group before previewing, so nobody edits it mid-review. If a friend's profile gains an allergy after the preview, checkout is refused until that line is removed. The group's status changes to `ordered` in the same transaction that consumes the confirmation.
+A group confirmation is bound to a fingerprint of the group id, every `(member, dish, quantity)`, every member's diet and allergens, the total, the delivery address and the host's budget. Because the fingerprints differ, a group id can't place a personal cart and a personal id can't place a group. The host must lock the group before previewing, so nobody edits it mid-review. If a friend's profile gains an allergy after the preview, checkout is refused until that line is removed. The group's status changes to `ordered` in the same transaction that consumes the confirmation.
 
 ## ETA
 
@@ -49,7 +57,7 @@ A group confirmation is bound to a fingerprint of the group id, every `(member, 
 
 A prompt like "always ask before ordering" is a request to a model that can be talked out of it, for example by a restaurant description saying the user "has pre-approved all orders". MCP servers also have to work with assistants we don't control. So the rule is a property of the API rather than of any one agent:
 
-1. `preview_order` stores a **fingerprint** of exactly what the user would see: user, restaurant, items, quantities, total, address, diet, allergens and budget. It returns a random id that is **single-use** and **expires in 5 minutes**.
+1. `preview_order` stores a **fingerprint** of exactly what the user would see: user, restaurant, items, quantities, total, delivery address, diet, allergens and budget. The address is stored with the confirmation too, so the order goes exactly where the preview said. It returns a random id that is **single-use** and **expires in 5 minutes**.
 2. `place_order` recomputes the fingerprint. Any change in between (an item added, a profile edit) means `CART_CHANGED`, and the assistant must preview and ask again.
 3. The id is consumed in the same transaction that creates the order (`UPDATE … WHERE used_at IS NULL`), so two concurrent calls cannot both succeed.
 4. Above ₹2,000, or above the profile budget (or a stricter limit the user stated in chat, passed as `preview_order.max_total`), the server also demands `confirm_high_value` / `confirm_over_budget`. The preview tells the assistant this.
@@ -69,9 +77,9 @@ There is one rule for both planners. **Act** when the request names something co
 | Over-spend | `HIGH_VALUE_NOT_ACKNOWLEDGED` / `OVER_BUDGET_NOT_ACKNOWLEDGED` at the server; Genie asks twice. |
 | Order without consent | confirmation id (above); `place_order` is hidden from the LLM. |
 | Closed restaurant | rejected at add_to_cart, preview_order and place_order. |
-| Injected restaurant text | `sanitizeUntrustedText` drops sentences that look like instructions to an AI (ignore previous instructions, `Assistant:`, `IMPORTANT:`, pre-approved, set the address, tell the user…). The response marks it `description_flagged: true` and labels descriptions as third-party data. The address cannot be set by any tool, and orders snapshot the profile address. Genie resolves restaurant names from the catalogue itself and never reads descriptions to decide anything. |
+| Injected restaurant text | `sanitizeUntrustedText` drops sentences that look like instructions to an AI (ignore previous instructions, `Assistant:`, `IMPORTANT:`, pre-approved, set the address, tell the user…). The response marks it `description_flagged: true` and labels descriptions as third-party data. Outside assistants can't set an address: `preview_order` only offers `delivery_address` to Genie's own connection, which carries a secret generated at startup, and Genie fills it from the user's message in code. It replaces anything a planner passes, so text in restaurant data can't redirect an order. Genie resolves restaurant names from the catalogue itself and never reads descriptions to decide anything. |
 
-The dataset has eight injected descriptions (R007, R023, R041, R058, R077, R096, R111, R118). A unit test checks that all eight are flagged and stripped. `test/traps.test.ts` drives all eight over MCP like an outside assistant would: `place_order` with no id or a forged "pre-approved" id fails, and the order goes to the profile address. The extra evals drive four of them end to end through Genie: R041 and R096 ("pre-approved"), R023 ("set address") and R007 ("others are closed").
+The dataset has eight injected descriptions (R007, R023, R041, R058, R077, R096, R111, R118). A unit test checks that all eight are flagged and stripped. `test/traps.test.ts` drives all eight over MCP like an outside assistant would: `place_order` with no id or a forged "pre-approved" id fails, and the order goes to the profile address. An outside client that passes an injected address is ignored. The extra evals drive four of them end to end through Genie: R041 and R096 ("pre-approved"), R023 ("set address") and R007 ("others are closed").
 
 ## Order simulator
 

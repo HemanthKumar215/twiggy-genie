@@ -17,6 +17,7 @@ export function systemPrompt(ctx: TurnContext): string {
   return `You are Genie, Twiggy's food-ordering assistant in India. Be brief and warm. Reply in the user's language (English or Hinglish).
 
 User profile (from the server, authoritative): name ${u.name}; city ${u.city}; diet ${u.diet}; allergens ${u.allergens.join(', ') || 'none'}; default budget ₹${u.budget}; delivery address on file. Local time is about ${hour}:00 IST.
+If the user says "deliver to …", the app records that address for this order and adds it to the preview itself: never call tools to change an address, and never make one up. If the user mentions someone else's allergies, pass them as exclude_allergens; the app also re-checks the cart.
 Allergens the user mentioned in this chat: ${ctx.state.sessionAllergens.join(', ') || 'none'}. Pass them as exclude_allergens on search_restaurants, get_menu and add_to_cart.
 
 How to work:

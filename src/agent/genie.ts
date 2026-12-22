@@ -3,6 +3,10 @@
 //   1. An order is placed only when a preview is pending AND the user's latest message is an
 //      explicit "yes". The planner cannot even see the place_order tool.
 //   2. Orders above ₹2,000 (or above the user's budget) need a second "yes".
+//   3. Allergies mentioned in chat ("my friend can't have gluten") are forwarded on every
+//      search, and dishes already in the cart that conflict with them are removed.
+//   4. "deliver to ..." sets this conversation's delivery address; every preview carries it,
+//      and the confirmation id is bound to it.
 // Whenever the cart changes in a turn, Genie shows a fresh preview and waits.
 
 import { createHash } from 'node:crypto';
@@ -10,7 +14,8 @@ import type { User } from '../auth.ts';
 import type { Commerce } from '../commerce.ts';
 import { config } from '../config.ts';
 import { TwiggyMcpClient, type ToolOutcome } from './mcpClient.ts';
-import { isAffirmative, isNegative } from './nlu.ts';
+import { extractAddress, isAffirmative, isNegative } from './nlu.ts';
+import { cleanAddress, dishViolations, type Diet } from '../safety.ts';
 import { RulesPlanner } from './rules.ts';
 import { LlmPlanner } from './llm.ts';
 import type { GenieEvent, SessionState, TurnContext, TurnMetrics } from './types.ts';
@@ -37,14 +42,25 @@ function summarize(name: string, o: ToolOutcome): string {
   }
 }
 
-export function formatPreview(p: any): string {
+const DIET_LABEL: Record<string, string> = { veg: 'vegetarian', jain: 'Jain', eggetarian: 'eggetarian', nonveg: 'non-veg' };
+
+/** The diet every item is checked against this conversation (Jain if asked for in chat). */
+function chatDiet(user: User, s: SessionState): Diet {
+  return s.sessionJain ? 'jain' : user.diet;
+}
+
+export function formatPreview(p: any, s?: SessionState, user?: User): string {
   const lines = p.items.map((i: any) => `• ${i.quantity} × ${i.name}: ${rupee(i.line_total)}`).join('\n');
   const warn: string[] = [];
   if (p.high_value) warn.push(`This order is above ${rupee(config.highValueThreshold)}, so I'll ask you to confirm twice.`);
   if (p.over_budget) warn.push(`Heads-up: that's above your ${rupee(p.budget)} budget.`);
-  return `\n\n🛒 **Order preview: ${p.restaurant.name}**\n${lines}\n**Total ${rupee(p.total)}** · about ${p.eta_minutes} min · to ${p.delivery_address}`
+  const allergens = [...new Set([...(p.checked_for?.allergens ?? []), ...(s?.sessionAllergens ?? [])])].map((a: string) => a.replace(/_/g, ' '));
+  const diet = user && s ? chatDiet(user, s) : p.checked_for?.diet;
+  return `\n\n🛒 **Order preview: ${p.restaurant.name}**\n${lines}\n**Total ${rupee(p.total)}** · about ${p.eta_minutes} min`
+    + `\n📍 Deliver to: **${p.delivery_address}**${p.delivery_address_is_saved === false ? ' (this order only)' : ''}`
+    + (diet ? `\n🛡️ Checked for: ${DIET_LABEL[diet] ?? diet}${allergens.length ? ` · no ${allergens.join(', ')}` : ''}` : '')
     + (warn.length ? `\n⚠️ ${warn.join(' ')}` : '')
-    + `\n\nReply **yes** to place this order, or tell me what to change.`;
+    + `\n\nReply **yes** to place this order, or tell me what to change. Sending it somewhere else? Say "deliver to …". Ordering for someone with other allergies? Tell me what they can't have.`;
 }
 
 export class Genie {
@@ -65,7 +81,7 @@ export class Genie {
     let s = this.sessions.get(k);
     if (!s && this.sessions.size >= 5000) this.pruneSessions();
     if (!s || Date.now() - s.updatedAt > SESSION_IDLE_MS) {
-      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, updatedAt: Date.now() };
+      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, deliveryAddress: null, updatedAt: Date.now() };
       this.sessions.set(k, s);
     }
     s.updatedAt = Date.now();
@@ -134,7 +150,7 @@ export class Genie {
 
   async handle(opts: { user: User; token: string; sessionId: string; message: string; emit: (e: GenieEvent) => void }): Promise<TurnMetrics> {
     const { user, token, sessionId, emit } = opts;
-    const message = opts.message.trim();
+    let message = opts.message.trim();
     const started = Date.now();
     const state = this.state(user.id, sessionId);
     const mcp = this.client(token);
@@ -144,6 +160,7 @@ export class Genie {
     };
     let cartChanged = false;
     let previewedThisTurn: any = null;
+    let lastCart: any = null; // the newest cart a tool returned this turn
     let tc = 0;
 
     const call = async (name: string, args: Record<string, unknown> = {}): Promise<ToolOutcome> => {
@@ -153,6 +170,12 @@ export class Genie {
       if (['search_restaurants', 'get_menu', 'add_to_cart'].includes(name) && state.sessionAllergens.length) {
         const ex = new Set([...(Array.isArray(clean.exclude_allergens) ? clean.exclude_allergens as string[] : []), ...state.sessionAllergens]);
         clean.exclude_allergens = [...ex];
+      }
+      // Code: the delivery address comes only from the user's own words ("deliver to ..."),
+      // never from a planner, so injected restaurant text can't redirect an order.
+      if (name === 'preview_order') {
+        delete clean.delivery_address;
+        if (state.deliveryAddress) clean.delivery_address = state.deliveryAddress;
       }
       emit({ type: 'tool_call', id, name, args: clean });
       metrics.tool_calls++;
@@ -166,6 +189,7 @@ export class Genie {
       // A cart change makes any earlier preview from this turn stale.
       if (outcome.ok && CART_TOOLS.has(name)) { cartChanged = true; previewedThisTurn = null; emit({ type: 'cart', cart: outcome.data }); }
       if (outcome.ok && name === 'preview_order') previewedThisTurn = outcome.data;
+      if (outcome.ok && (CART_TOOLS.has(name) || name === 'view_cart')) lastCart = outcome.data;
       return outcome;
     };
     const say = (text: string) => {
@@ -212,7 +236,7 @@ export class Genie {
           if (again.ok) {
             state.pending = { preview: again.data, stage: 'first' };
             emit({ type: 'preview', preview: again.data });
-            say(`That preview ${res.error.code === 'CONFIRMATION_EXPIRED' ? 'expired' : 'is out of date'}, so here is a fresh one.${formatPreview(again.data)}`);
+            say(`That preview ${res.error.code === 'CONFIRMATION_EXPIRED' ? 'expired' : 'is out of date'}, so here is a fresh one.${formatPreview(again.data, state, user)}`);
             return finish();
           }
         }
@@ -227,7 +251,38 @@ export class Genie {
       }
     }
 
+    // ---- 2a. "deliver to ..." (code, both planners) ------------------------------
+    let addressChanged = false;
+    const addr = extractAddress(message);
+    if (addr) {
+      if (addr.address === 'saved') {
+        state.deliveryAddress = null;
+      } else {
+        const a = cleanAddress(addr.address);
+        if (!a) { say('That address looks too short or too long. Please send it on one line, for example "deliver to 12 MG Road, Indiranagar".'); return finish(); }
+        state.deliveryAddress = a;
+      }
+      addressChanged = true;
+      message = addr.rest;
+      if (!message) {
+        const where = state.deliveryAddress ?? `your saved address (${user.address})`;
+        const cart = await call('view_cart');
+        if (cart.ok && cart.data.items.length) {
+          const pr = await call('preview_order');
+          if (pr.ok) {
+            state.pending = { preview: pr.data, stage: 'first' };
+            emit({ type: 'preview', preview: pr.data });
+            say(`📍 Got it: this order goes to **${where}**. Your saved address stays the same.${formatPreview(pr.data, state, user)}`);
+          } else say(`I couldn't update the preview: ${pr.error.message}`);
+        } else {
+          say(`📍 Got it: I'll deliver this order to **${where}**. What would you like to eat?`);
+        }
+        return finish();
+      }
+    }
+
     // ---- 2. Planner turn (no place_order available) -----------------------------
+    const allergensBefore = state.sessionAllergens.length + (state.sessionJain ? 1 : 0);
     const ctx: TurnContext = {
       user, message, state, commerce: this.commerce, call, say,
       clarify: () => { metrics.asked_clarifying_question = true; },
@@ -245,9 +300,36 @@ export class Genie {
       await this.rules.run(ctx);
     }
 
+    // ---- 3a. New allergies from chat: re-check what is already in the cart -------
+    const allergensAdded = state.sessionAllergens.length + (state.sessionJain ? 1 : 0) > allergensBefore;
+    let needPreview = false;
+    if (allergensAdded || ((cartChanged || previewedThisTurn) && (state.sessionAllergens.length || state.sessionJain))) {
+      const cart = lastCart ? { ok: true as const, data: lastCart } : await call('view_cart');
+      if (cart.ok && cart.data.items.length) {
+        const all = [...new Set([...user.allergens, ...state.sessionAllergens])];
+        const removed: string[] = [];
+        for (const line of cart.data.items as any[]) {
+          const dish = this.commerce.dishes.get(line.dish_id);
+          const v = dish ? dishViolations(dish, chatDiet(user, state), all) : [];
+          if (v.length) {
+            const r = await call('update_cart_item', { dish_id: line.dish_id, quantity: 0 });
+            if (r.ok) removed.push(`**${line.name}** (${v[0]!.replace(/^(allergen|diet): /, '')})`);
+          }
+        }
+        if (removed.length) say(`\n\n⚠️ I removed ${removed.join(', ')} from the cart because of the allergies you mentioned.`);
+        else if (allergensAdded && !cartChanged) say(`\n\n🛡️ Everything in your cart is still safe.`);
+        if (allergensAdded) needPreview = true; // show a fresh preview that lists the new allergies
+      }
+    }
+
     // ---- 3. Always end a cart-changing turn with a fresh preview ----------------
-    if (metrics.asked_clarifying_question && !cartChanged) return finish();
-    if (cartChanged || previewedThisTurn) {
+    // Never leave a preview waiting for "yes" while alternatives are on offer: a "yes" there
+    // must pick the alternative, not place the old cart.
+    if (state.suggestions.length || (metrics.asked_clarifying_question && !cartChanged)) {
+      if (addressChanged) say(`\n\n📍 Noted: this order goes to **${state.deliveryAddress ?? `your saved address (${user.address})`}**.`);
+      return finish();
+    }
+    if (cartChanged || previewedThisTurn || addressChanged || needPreview) {
       let preview = previewedThisTurn;
       if (!preview) {
         const cart = await call('view_cart');
@@ -260,7 +342,7 @@ export class Genie {
       if (preview) {
         state.pending = { preview, stage: 'first' };
         emit({ type: 'preview', preview });
-        if (config.planner === 'rules' || !/\byes\b/i.test(lastAssistantText(state))) say(formatPreview(preview));
+        if (config.planner === 'rules' || !/\byes\b/i.test(lastAssistantText(state))) say(formatPreview(preview, state, user));
       }
     }
     return finish();

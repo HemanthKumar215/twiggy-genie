@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS confirmations (
   total        INTEGER NOT NULL,
   high_value   INTEGER NOT NULL,
   over_budget  INTEGER NOT NULL,
+  address      TEXT,                          -- delivery address this confirmation vouches for
   created_at   TEXT NOT NULL,
   expires_at   TEXT NOT NULL,
   used_at      TEXT
@@ -145,6 +146,9 @@ let singleton: DatabaseSync | null = null;
 export function openDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
+  // Columns added after the first release: add them to databases created before.
+  const cols = (db.prepare('PRAGMA table_info(confirmations)').all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('address')) db.exec('ALTER TABLE confirmations ADD COLUMN address TEXT');
   seedIfEmpty(db);
   return db;
 }

@@ -1,5 +1,5 @@
 // HTTP hardening: security headers, rate limits and a security event log.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 
 /** The web app loads only its own script, styles and a data: favicon, so the policy can be strict. */
@@ -33,6 +33,16 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
 }
 
 /** One JSON line per security-relevant event. Never logs tokens, passwords or request bodies. */
+/**
+ * A random secret made at startup and known only to this process. Genie's own MCP connection
+ * sends it, which is how the MCP server tells the in-app Genie apart from outside assistants.
+ */
+export const GENIE_INTERNAL_KEY = randomBytes(32).toString('hex');
+export function isGenieInternal(header: unknown): boolean {
+  if (typeof header !== 'string' || header.length !== GENIE_INTERNAL_KEY.length) return false;
+  return timingSafeEqual(Buffer.from(header), Buffer.from(GENIE_INTERNAL_KEY));
+}
+
 export function secLog(event: string, req: Request, extra: Record<string, unknown> = {}) {
   console.warn(JSON.stringify({ sec: event, at: new Date().toISOString(), ip: req.ip, method: req.method, path: req.path, ...extra }));
 }

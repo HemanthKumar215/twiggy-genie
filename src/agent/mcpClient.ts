@@ -2,6 +2,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { config } from '../config.ts';
+import { GENIE_INTERNAL_KEY } from '../security.ts';
 
 export interface ToolDef { name: string; description?: string; inputSchema: Record<string, unknown> }
 export type ToolOutcome =
@@ -25,7 +26,7 @@ export class TwiggyMcpClient {
     if (!this.connecting) {
       this.connecting = (async () => {
         const transport = new StreamableHTTPClientTransport(new URL(this.url), {
-          requestInit: { headers: { Authorization: `Bearer ${this.token}` } },
+          requestInit: { headers: { Authorization: `Bearer ${this.token}`, 'X-Genie-Internal': GENIE_INTERNAL_KEY } },
         });
         const c = new Client({ name: 'genie', version: '1.0.0' });
         await c.connect(transport);

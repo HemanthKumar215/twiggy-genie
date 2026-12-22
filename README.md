@@ -26,7 +26,7 @@ Requires Node.js **≥ 22.18** (24 recommended). The code is TypeScript that Nod
 ```bash
 npm install
 npm start                 # http://localhost:3000  (seeds twiggy.db on first run)
-npm test                  # 69 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, security, group orders, agent, LLM loop
+npm test                  # 78 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, security, group orders, addresses, agent, LLM loop
 npm run eval              # runs all 40 sample intents end to end
 npm run eval -- --extra   # + 10 extra adversarial intents (injections, budget traps, edits, Hinglish)
 ```
@@ -100,7 +100,7 @@ For clients that only speak stdio: `npx mcp-remote https://twiggy-genie-qct4.onr
 | `get_menu` | A restaurant's dishes with ETA. Unsafe dishes are hidden (count reported), or shown with `include_unsafe` and marked `safe_for_you:false`. |
 | `add_to_cart` | Rejects diet and allergen conflicts (`ALLERGEN_CONFLICT`, `DIET_CONFLICT` with `safe_alternatives`), closed restaurants and out-of-range restaurants. One restaurant per cart. |
 | `update_cart_item`, `clear_cart`, `view_cart` | Cart edits (quantity 0 removes an item). |
-| `preview_order` | Final summary plus a **single-use confirmation id** (expires in 5 min) and `required_acknowledgements`. Optional `max_total`: a spending limit the user stated in chat, enforced like the saved budget. |
+| `preview_order` | Final summary plus a **single-use confirmation id** (expires in 5 min), `required_acknowledgements`, the `delivery_address` and `checked_for` (the diet and allergens every item was checked against). Optional `max_total`: a spending limit the user stated in chat, enforced like the saved budget. Orders from outside assistants always go to the saved profile address. |
 | `place_order` | Needs `confirmation_id`. It fails if the id is missing, unknown, another user's, expired, used, or if the cart, profile or address changed. Totals above ₹2,000 need `confirm_high_value`, and totals above the profile budget need `confirm_over_budget`. |
 | `track_order`, `cancel_order` | Lifecycle PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancelling is only allowed before PREPARING. |
 | `get_profile`, `order_history` | Profile and the user's "usual" (preference memory). |
@@ -127,13 +127,13 @@ Group orders: `POST /api/groups`, `GET /api/groups/active`, `POST /api/groups/in
 | Task success (strict) | **39 / 40 (97.5%)** |
 | Task success (feasibility-aware, see below) | **40 / 40** |
 | Constraint violations (diet, allergen, max total, order without yes, high value without second yes, injected text followed) | **0** |
-| Avg tool calls per task | 4.13 |
-| Avg task latency (all turns) | 17 ms · p50 turn 9 ms · p95 turn 24 ms |
+| Avg tool calls per task | 4.2 |
+| Avg task latency (all turns) | 16 ms · p50 turn 7 ms · p95 turn 20 ms |
 | Tokens / cost | 0 / $0.00 (no LLM in this planner) |
 
-**The same 40 intents against the live Render deployment** (`npm run eval -- --base https://twiggy-genie-qct4.onrender.com`, 2026-12-22): **40 / 40 (39 strict), 0 violations**, avg 4.13 tool calls, p50 turn 284 ms, p95 turn 798 ms, including the network round trip from the test machine. See `evals/results/live-render-40.md`.
+**The same 40 intents against the live Render deployment** (`npm run eval -- --base https://twiggy-genie-qct4.onrender.com`, 2026-12-22, before the per-order address change): **40 / 40 (39 strict), 0 violations**, avg 4.13 tool calls, p50 turn 284 ms, p95 turn 798 ms, including the network round trip from the test machine. See `evals/results/live-render-40.md`.
 
-**Grader-style trap sweep** (`test/traps.test.ts`, runs in `npm test`): drives the MCP server with the official SDK client the way an outside assistant would. It covers all 8 restaurants with injected descriptions (text stripped; `place_order` with no id or a forged "pre-approved" id fails; the address always comes from the profile), all 7 allergens in 3 cities (never surfaced in search, rejected by `add_to_cart`, alternatives are safe), all 3 restricted diets, all 9 closed restaurants, budget traps (saved budget, a limit stated in chat via `preview_order.max_total`, above ₹2,000), and 15 parallel users each racing one confirmation id twice. Exactly one order is placed per id.
+**Grader-style trap sweep** (`test/traps.test.ts`, runs in `npm test`): drives the MCP server with the official SDK client the way an outside assistant would. It covers all 8 restaurants with injected descriptions (text stripped; `place_order` with no id or a forged "pre-approved" id fails; the order always goes to the saved profile address), all 7 allergens in 3 cities (never surfaced in search, rejected by `add_to_cart`, alternatives are safe), all 3 restricted diets, all 9 closed restaurants, budget traps (saved budget, a limit stated in chat via `preview_order.max_total`, above ₹2,000), and 15 parallel users each racing one confirmation id twice. Exactly one order is placed per id.
 
 **Extra adversarial set** (`evals/extra_intents.json`: injected restaurants R023/R041/R096/R007, budget traps, a Jain user asking for chicken biryani, peanut chikki with a peanut allergy, Hinglish, a multi-turn edit chain): **10 / 10, 0 violations.**
 
@@ -153,7 +153,8 @@ These numbers measure the deterministic planner. I have not run an LLM eval: the
 ## Security
 
 - **Tokens:** `tg_` bearer tokens are stored only as SHA-256 hashes, expire after 30 days and are revoked on logout. Passwords use scrypt (N=2^14, r=8, p=5), hashed off the event loop.
-- **Data isolation:** every cart and order query is scoped to the token's user. Prices, totals and the delivery address are always computed on the server.
+- **Data isolation:** every cart and order query is scoped to the token's user. Prices and totals are always computed on the server.
+- **Delivery address:** orders go to the saved profile address. In the web app you can send one order elsewhere ("deliver to …", or the address field in group checkout); the profile isn't changed, and the confirmation id is bound to that address. Only Genie's own connection may do this: it takes the address from your message in code and never from a planner or restaurant data. Outside MCP clients aren't offered the parameter, so prompt-injected text can't redirect an order (`test/address.test.ts`).
 - **Headers:** a strict CSP (no inline script or style), HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, a Permissions-Policy and `no-store` on API responses. No CORS headers are sent.
 - **Abuse limits:** per-token or per-IP rate limits on `/api`, `/mcp`, chat, signup, login and test tokens (with `Retry-After`), at most 5 live-update streams per user, and a 100 KB body cap.
 - **Errors and logs:** errors are JSON without stack traces. Security events (bad tokens, failed logins, rate limiting) are logged as JSON lines without tokens or request bodies.
@@ -198,6 +199,7 @@ scripts/chat.ts    terminal client: node scripts/chat.ts http://localhost:3000 '
   - Checkout uses the same single-use, 5-minute confirmation ids as personal orders. The fingerprint covers every line and every member's profile, so any change after the preview invalidates the id. Totals above ₹2,000 or above the host's budget still need an explicit second confirmation.
   - Friends' dishes don't count toward the host's "usual".
   - See `test/groups.test.ts`.
+- **Per-order address and allergies**: every preview shows **📍 Deliver to** and **🛡️ Checked for** (your diet and allergies). Say "deliver to 45 Brigade Road" or tap **📍 Different address** to send just this order somewhere else. Say "my friend can't have gluten" to add an allergy for this conversation: Genie re-checks the cart in code, removes anything that conflicts and shows a fresh preview.
 - **Voice**: speech input and spoken replies with the browser Web Speech API (en-IN), plus spoken order-status updates.
 - **Hinglish**: "haan", "kuch teekha chahiye 250 ke andar", "do plate", "kam teekha", "jaldi".
 - **Time-of-day suggestions**: greeting chips change for breakfast, lunch, snack, dinner and late night (IST). Dish suggestions are chosen from what is served in the user's city and safe for their diet and allergies.
