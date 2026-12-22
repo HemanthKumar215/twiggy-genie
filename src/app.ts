@@ -6,6 +6,7 @@ import {
   bearerFrom, createUser, issueToken, login, signup, publicProfile, revokeToken, updateProfile, userFromToken, type User,
 } from './auth.ts';
 import { Commerce } from './commerce.ts';
+import { Groups } from './groups.ts';
 import { AppError } from './errors.ts';
 import { config } from './config.ts';
 import { mcpHandler } from './mcp.ts';
@@ -21,6 +22,7 @@ declare module 'express-serve-static-core' {
 export function createApp(db: DB, commerce = new Commerce(db)) {
   const app = express();
   const genie = new Genie(commerce);
+  const groups = new Groups(db, commerce);
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(securityHeaders);
@@ -114,6 +116,47 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   app.get('/api/orders/:id', auth, h((req) => commerce.getOrder(req.user!, String(req.params.id))));
   app.post('/api/orders/:id/cancel', auth, h((req) => commerce.cancelOrder(req.user!, String(req.params.id))));
 
+  // ---------------------------------------------------------- group orders (bonus)
+  // The invite code always travels in a POST body, never in a URL path, so it stays out of logs.
+  app.post('/api/groups', auth, h((req, res) => {
+    const out = groups.create(req.user!, { restaurant_id: req.body?.restaurant_id });
+    res.status(201);
+    return { ...out, invite_url: `/?join=${encodeURIComponent(out.invite_code)}` };
+  }));
+  app.get('/api/groups/active', auth, h((req) => {
+    const id = groups.recentFor(req.user!);
+    return { group: id ? groups.view(id, req.user!) : null };
+  }));
+  app.post('/api/groups/invite', rateLimit('group_invite', 60, 60_000), h((req) => groups.invitePreview(req.body?.code)));
+  /** Join with your own account (Authorization header), or as a guest with a name, diet and allergies. */
+  app.post('/api/groups/join', rateLimit('group_join', 30, 60_000), h((req) => {
+    const b = req.body ?? {};
+    let user = userFromToken(db, bearerFrom(req.headers.authorization));
+    let token: string | undefined;
+    if (!user) {
+      const host = groups.hostOfInvite(b.code); // validates the code before creating anyone
+      if (!String(b.name ?? '').trim()) throw new AppError('NAME_REQUIRED', 'Tell your friends who you are');
+      user = createUser(db, { isGuest: true, name: b.name, diet: b.diet ?? 'veg', allergens: b.allergens ?? [], city: host.city });
+      token = issueToken(db, user.id, 'guest');
+    }
+    const group = groups.join(b.code, user, b.name);
+    return token ? { token, user: publicProfile(user), group } : { group };
+  }));
+  app.get('/api/groups/:id', auth, h((req) => groups.view(String(req.params.id), req.user!)));
+  app.put('/api/groups/:id/items', auth, h((req) =>
+    groups.setItem(String(req.params.id), req.user!, req.body?.dish_id, req.body?.quantity, req.body?.owner_id)));
+  app.post('/api/groups/:id/lock', auth, h((req) => groups.setLocked(String(req.params.id), req.user!, req.body?.locked !== false)));
+  app.post('/api/groups/:id/invite', auth, h((req) => {
+    const out = groups.newInvite(String(req.params.id), req.user!);
+    return { ...out, invite_url: `/?join=${encodeURIComponent(out.invite_code)}` };
+  }));
+  app.post('/api/groups/:id/cancel', auth, h((req) => groups.cancel(String(req.params.id), req.user!)));
+  app.post('/api/groups/:id/preview', auth, h((req) => groups.preview(String(req.params.id), req.user!)));
+  app.post('/api/groups/:id/order', auth, h((req, res) => {
+    res.status(201);
+    return groups.place(String(req.params.id), req.user!, req.body ?? {});
+  }));
+
   /** Live order updates (G3), streamed as server-sent events. Read with fetch so the token stays in a header. */
   const openStreams = new Map<string, number>();
   app.get('/api/events', auth, (req, res) => {
@@ -126,13 +169,20 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     const userId = req.user!.id;
-    const onOrder = (e: { userId: string; order: unknown }) => {
-      if (e.userId === userId) res.write(`event: order\ndata: ${JSON.stringify(e.order)}\n\n`);
+    const onOrder = (e: { userId: string; order: { order_id: string } }) => {
+      if (e.userId === userId) { res.write(`event: order\ndata: ${JSON.stringify(e.order)}\n\n`); return; }
+      // Friends in a group order hear about its status too (without the host's order details).
+      const gid = groups.groupOfOrder(e.order.order_id);
+      if (gid && groups.memberIds(gid).includes(userId)) res.write(`event: group\ndata: ${JSON.stringify({ group_id: gid })}\n\n`);
+    };
+    const onGroup = (e: { groupId: string; memberIds: string[] }) => {
+      if (e.memberIds.includes(userId)) res.write(`event: group\ndata: ${JSON.stringify({ group_id: e.groupId })}\n\n`);
     };
     commerce.events.on('order', onOrder);
+    commerce.events.on('group', onGroup);
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     req.on('close', () => {
-      clearInterval(ping); commerce.events.off('order', onOrder);
+      clearInterval(ping); commerce.events.off('order', onOrder); commerce.events.off('group', onGroup);
       const n = (openStreams.get(uid) ?? 1) - 1;
       if (n > 0) openStreams.set(uid, n); else openStreams.delete(uid);
     });
@@ -178,5 +228,5 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
     res.status(500).json({ error: { code: 'INTERNAL', message: 'Internal error' } });
   });
 
-  return { app, commerce, genie };
+  return { app, commerce, genie, groups };
 }

@@ -93,16 +93,35 @@ export class Genie {
     return c;
   }
 
+  /** The best-rated dish (by base name) served in the user's city, safe for them, from the first cuisine that has one. */
+  private popularSafeDish(user: User, cuisines: string[]): string | null {
+    for (const cuisine of cuisines) {
+      const score = new Map<string, number>();
+      for (const d of this.commerce.dishes.values()) {
+        const r = this.commerce.restaurants.get(d.restaurant_id)!;
+        if (r.city !== user.city || r.cuisine !== cuisine || !r.is_open || this.commerce.violations(user, d).length) continue;
+        const base = d.name.split(' (')[0]!;
+        score.set(base, (score.get(base) ?? 0) + d.rating);
+      }
+      const best = [...score.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0];
+      if (best) return best[0];
+    }
+    return null;
+  }
+
   /** Greeting with preference memory (G2) and a time-of-day suggestion (bonus). */
   greeting(user: User) {
     const hist = this.commerce.orderHistory(user);
     const hour = Number(new Date().toLocaleString('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }));
     const slot = hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'snack' : hour < 23 ? 'dinner' : 'late-night';
+    // Dish suggestions come from what is actually served in the user's city and safe for them,
+    // so a vegetarian is never offered chicken and nobody is offered a dish their city lacks.
+    const dish = (cuisines: string[], fallback: string) => this.popularSafeDish(user, cuisines) ?? fallback;
     const ideas: Record<string, string[]> = {
-      breakfast: ['A South Indian breakfast under ₹200', 'Idli sambar, quick'],
-      lunch: ['A light lunch under ₹300', 'Paneer biryani for two'],
+      breakfast: ['A South Indian breakfast under ₹200', `${dish(['South Indian'], 'Something light')}, quick`],
+      lunch: ['A light lunch under ₹300', `${dish(['Biryani', 'North Indian', 'South Indian'], 'A filling lunch')} for two`],
       snack: ['Street food snack under ₹150', 'Something spicy in 30 minutes'],
-      dinner: ['A North Indian dinner under ₹400', 'Chicken biryani for two'],
+      dinner: ['A North Indian dinner under ₹400', `${dish(['Biryani', 'North Indian', 'Chinese'], 'Something hearty')} for two`],
       'late-night': ['A dessert under ₹150', 'Something quick and cheap'],
     };
     const u = hist.usual;

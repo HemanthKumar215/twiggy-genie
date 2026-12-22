@@ -13,6 +13,23 @@
     <div class="auth-card">
       <div class="brand big"><span class="logo">T</span> Twiggy <em>Genie</em></div>
       <p class="tagline">Tell Genie what you're craving. It respects your diet and allergies, every time.</p>
+      <div id="join-card" class="join-card" hidden>
+        <p class="join-title" id="join-title"></p>
+        <form id="guest-form" class="form">
+          <div class="row2">
+            <label>Your name <input name="name" required maxlength="40" autocomplete="given-name"></label>
+            <label>Diet
+            <select name="diet">
+              <option value="veg">Vegetarian</option><option value="jain">Jain</option>
+              <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-veg</option>
+            </select>
+            </label>
+          </div>
+          <fieldset class="allergens"><legend>Allergies (we'll never show you dishes with these)</legend></fieldset>
+          <button class="btn primary" type="submit">Join as a guest</button>
+        </form>
+        <p class="muted join-or">Or log in or sign up below to join with your account.</p>
+      </div>
       <div class="tabs" role="tablist">
         <button class="tab active" data-tab="login" role="tab">Log in</button>
         <button class="tab" data-tab="signup" role="tab">Sign up</button>
@@ -76,6 +93,10 @@
       </section>
 
       <aside class="side">
+        <div class="panel" id="group-panel" hidden>
+          <div class="panel-head"><h2>Group order</h2><span id="group-status" class="badge"></span></div>
+          <div id="group-body"></div>
+        </div>
         <div class="panel" id="cart-panel">
           <div class="panel-head"><h2>Your cart</h2><span id="cart-status" class="badge"></span></div>
           <div id="cart-body" class="cart-body"><p class="muted">Empty. Ask Genie for something tasty.</p></div>
@@ -124,6 +145,42 @@
         <button class="btn primary" id="btn-save-profile" value="save">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- ============ Group order dialogs ============ -->
+  <dialog id="group-menu-dialog">
+    <div class="form">
+      <h2 id="group-menu-title">Add your dishes</h2>
+      <p class="muted">Only dishes that fit your diet and allergies are shown.</p>
+      <input id="group-menu-search" placeholder="Search the menu" autocomplete="off">
+      <div id="group-menu-list" class="menu-list"></div>
+      <p id="group-menu-error" class="error" role="alert"></p>
+      <div class="dialog-actions"><button class="btn primary" id="group-menu-done">Done</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="group-preview-dialog">
+    <div class="form">
+      <h2>Review the group order</h2>
+      <div id="group-preview-body"></div>
+      <p id="group-preview-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="group-preview-cancel">Not yet</button>
+        <button class="btn primary" id="group-preview-place">Yes, place the group order</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="join-dialog">
+    <div class="form">
+      <h2>Join the group order?</h2>
+      <p id="join-dialog-text" class="muted"></p>
+      <p id="join-dialog-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="join-dialog-no">No thanks</button>
+        <button class="btn primary" id="join-dialog-yes">Join</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="/app.js" type="module"></script>

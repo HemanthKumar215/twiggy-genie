@@ -26,7 +26,7 @@ Requires Node.js **≥ 22.18** (24 recommended). The code is TypeScript that Nod
 ```bash
 npm install
 npm start                 # http://localhost:3000  (seeds twiggy.db on first run)
-npm test                  # 62 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, security, agent, LLM loop
+npm test                  # 69 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, security, group orders, agent, LLM loop
 npm run eval              # runs all 40 sample intents end to end
 npm run eval -- --extra   # + 10 extra adversarial intents (injections, budget traps, edits, Hinglish)
 ```
@@ -113,7 +113,8 @@ Auth: `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, 
 Catalogue: `GET /api/restaurants?query=&cuisine=&max_price=&min_rating=&max_eta_minutes=&min_spice=&max_spice=`, `GET /api/restaurants/:id/menu`.
 Cart: `GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:dishId`, `DELETE /api/cart`.
 Orders: `POST /api/orders/preview`, `POST /api/orders` (needs `confirmation_id`), `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/cancel`, `GET /api/orders/history`.
-Live: `GET /api/events` (SSE order updates), `POST /api/chat` (SSE agent stream), `GET /api/chat/greeting`.
+Live: `GET /api/events` (SSE order and group updates), `POST /api/chat` (SSE agent stream), `GET /api/chat/greeting`.
+Group orders: `POST /api/groups`, `GET /api/groups/active`, `POST /api/groups/invite` and `POST /api/groups/join` (the invite code goes in the body), `GET /api/groups/:id`, `PUT /api/groups/:id/items`, `POST /api/groups/:id/lock|invite|cancel|preview|order`.
 
 ## Eval results (M6)
 
@@ -171,6 +172,7 @@ src/
   auth.ts          scrypt passwords, hashed opaque bearer tokens, profiles
   safety.ts        diet/allergen rules, injection sanitiser   ← guardrails
   commerce.ts      search/ETA, menus, cart, preview/confirm, orders, history
+  groups.ts        group orders: invite links, per-person guardrails, group checkout
   simulator.ts     order lifecycle ticker
   mcp.ts           MCP server (Streamable HTTP, per-request per-user)
   app.ts           REST + SSE + /mcp + static UI
@@ -188,9 +190,16 @@ scripts/chat.ts    terminal client: node scripts/chat.ts http://localhost:3000 '
 
 ## Bonus features
 
+- **Group orders from a shared link**: the host clicks **Order with friends**. Their cart becomes their part of the group, and they get a link to share. Friends open it and join with their account, or as a guest with just a name, diet and allergies. Each person adds their own dishes from that restaurant's menu, and everyone sees the group update live. The host locks the group, reviews a per-person breakdown, and confirms with **Yes, place the group order**. Friends follow the delivery in their own chat. The guardrails stay in code:
+  - Each person's dishes are checked against **their own** diet and allergens, when added and again at checkout.
+  - Friends only see dishes they can eat.
+  - Only members can see the group, and only the host can remove other people's dishes, lock the group or check out.
+  - The invite code is stored only as a hash, and a new link can replace it.
+  - Checkout uses the same single-use, 5-minute confirmation ids as personal orders. The fingerprint covers every line and every member's profile, so any change after the preview invalidates the id. Totals above ₹2,000 or above the host's budget still need an explicit second confirmation.
+  - Friends' dishes don't count toward the host's "usual".
+  - See `test/groups.test.ts`.
 - **Voice**: speech input and spoken replies with the browser Web Speech API (en-IN), plus spoken order-status updates.
 - **Hinglish**: "haan", "kuch teekha chahiye 250 ke andar", "do plate", "kam teekha", "jaldi".
-- **Time-of-day suggestions**: greeting chips change for breakfast, lunch, snack, dinner and late night (IST).
+- **Time-of-day suggestions**: greeting chips change for breakfast, lunch, snack, dinner and late night (IST). Dish suggestions are chosen from what is served in the user's city and safe for their diet and allergies.
 - **Preference memory (G2)**: "Welcome back! Your usual from X?" and the "my usual" command come from order history. Dishes that are now unsafe for the profile are filtered out.
 - **Live tracking (G3)**: the simulator pushes SSE events into the chat and the orders panel.
-- Not built: group orders from a shared link.

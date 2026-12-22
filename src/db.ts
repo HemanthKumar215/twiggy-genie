@@ -105,6 +105,37 @@ CREATE TABLE IF NOT EXISTS orders (
   updated_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, placed_at);
+
+-- Group orders (bonus): a host shares a link; friends add their own dishes; the host places one order.
+CREATE TABLE IF NOT EXISTS group_orders (
+  id            TEXT PRIMARY KEY,
+  host_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+  invite_hash   TEXT NOT NULL UNIQUE,          -- sha256 of the invite code; the code itself is never stored
+  status        TEXT NOT NULL CHECK (status IN ('open','locked','ordered','cancelled')),
+  order_id      TEXT REFERENCES orders(id),
+  created_at    TEXT NOT NULL,
+  expires_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_groups_host ON group_orders(host_id, created_at);
+
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id  TEXT NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE,
+  user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name      TEXT NOT NULL,
+  joined_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+
+CREATE TABLE IF NOT EXISTS group_items (
+  group_id TEXT NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE,
+  user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  dish_id  TEXT NOT NULL REFERENCES dishes(id),
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, user_id, dish_id)
+);
 `;
 
 export type DB = DatabaseSync;

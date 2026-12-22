@@ -25,13 +25,21 @@ One Node process serves everything. Genie reaches the commerce layer **only thro
 | Table | Key fields | Notes |
 |---|---|---|
 | `users` | id, email (unique), password_hash, address, city, lat/lng, diet, allergens (JSON), budget, is_eval | `scrypt` with a per-user salt; eval users have no password |
-| `sessions` | token_hash, user_id, kind (web/eval/mcp), expires_at | only a SHA-256 of each bearer token is stored |
+| `sessions` | token_hash, user_id, kind (web/eval/mcp/guest), expires_at | only a SHA-256 of each bearer token is stored; guest tokens last 2 days |
 | `restaurants`, `dishes` | dataset ids kept (R001, D0001) | seeded once; cached in memory for search |
 | `carts`, `cart_items` | one cart per user, one restaurant per cart | `carts.version` bumps on every write |
 | `confirmations` | id, user_id, cart_hash, total, high_value, over_budget, expires_at, used_at | made by `preview_order` |
-| `orders` | user_id, confirmation_id (unique), items snapshot, total, address snapshot, status, schedule, timeline | address and prices are frozen at order time |
+| `orders` | user_id, confirmation_id (unique), items snapshot, total, address snapshot, status, schedule, timeline | address and prices are frozen at order time; group-order lines also record who each one is for |
+| `group_orders` | id, host_id, restaurant_id, invite_hash (unique), status (open/locked/ordered/cancelled), order_id, expires_at | only a SHA-256 of the invite code is stored; groups expire after 3 hours |
+| `group_members`, `group_items` | (group_id, user_id), (group_id, user_id, dish_id) | each line belongs to one person and is checked against that person's profile |
 
 Every cart, confirmation and order query filters by the authenticated `user_id`. Another user's order id returns `ORDER_NOT_FOUND`, and another user's confirmation id returns `CONFIRMATION_INVALID`, exactly like a random id, so nothing leaks.
+
+## Group orders
+
+Group orders reuse the personal-order safety machinery instead of copying it. `Commerce` exposes `issueConfirmation`, `loadConfirmation`, `checkAcknowledgements` and `commitOrder`, and both `placeOrder` and `Groups.place` go through them.
+
+A group confirmation is bound to a fingerprint of the group id, every `(member, dish, quantity)`, every member's diet and allergens, the total, and the host's address and budget. Because the fingerprints differ, a group id can't place a personal cart and a personal id can't place a group. The host must lock the group before previewing, so nobody edits it mid-review. If a friend's profile gains an allergy after the preview, checkout is refused until that line is removed. The group's status changes to `ordered` in the same transaction that consumes the confirmation.
 
 ## ETA
 

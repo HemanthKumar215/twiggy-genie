@@ -86,10 +86,12 @@ const DUMMY_HASH = hashPassword(randomBytes(12).toString('hex'));
 // --- opaque bearer tokens: only a SHA-256 of the token is stored ------------
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
-export function issueToken(db: DB, userId: string, kind: 'web' | 'eval' | 'mcp' = 'web'): string {
+export function issueToken(db: DB, userId: string, kind: 'web' | 'eval' | 'mcp' | 'guest' = 'web'): string {
   const token = `tg_${randomBytes(32).toString('base64url')}`;
   const now = new Date();
-  const exp = new Date(now.getTime() + config.sessionTtlDays * 86400_000);
+  // Guest tokens (friends joining a group order without an account) last 2 days.
+  const days = kind === 'guest' ? Math.min(2, config.sessionTtlDays) : config.sessionTtlDays;
+  const exp = new Date(now.getTime() + days * 86400_000);
   db.prepare('INSERT INTO sessions (token_hash,user_id,kind,created_at,expires_at) VALUES (?,?,?,?,?)')
     .run(sha256(token), userId, kind, now.toISOString(), exp.toISOString());
   return token;
@@ -153,7 +155,7 @@ export function validateProfile(p: ProfileInput, partial = false) {
   return out;
 }
 
-type NewUserInput = ProfileInput & { email?: string | null; password?: string | null; isEval?: boolean; passwordHash?: string };
+type NewUserInput = ProfileInput & { email?: string | null; password?: string | null; isEval?: boolean; isGuest?: boolean; passwordHash?: string };
 
 function checkCredentials(db: DB, input: NewUserInput): { email: string; pw: string } {
   const email = String(input.email ?? '').trim().toLowerCase();
@@ -179,7 +181,7 @@ export function createUser(db: DB, input: NewUserInput): User {
   const center = CITY_CENTERS[city]!;
   let email: string | null = null;
   let pwHash: string | null = null;
-  if (!input.isEval) {
+  if (!input.isEval && !input.isGuest) {
     const c = checkCredentials(db, input);
     email = c.email;
     pwHash = input.passwordHash ?? hashPassword(c.pw);
@@ -189,7 +191,7 @@ export function createUser(db: DB, input: NewUserInput): User {
     `INSERT INTO users (id,email,password_hash,name,address,city,lat,lng,diet,allergens,budget,is_eval,created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
-    id, email, pwHash, prof.name ?? (input.isEval ? 'Eval User' : 'Twiggy User'),
+    id, email, pwHash, prof.name ?? (input.isEval ? 'Eval User' : input.isGuest ? 'Guest' : 'Twiggy User'),
     prof.address ?? `${city} city centre`, city, center.lat, center.lng,
     prof.diet!, JSON.stringify(prof.allergens ?? []), prof.budget!, input.isEval ? 1 : 0, new Date().toISOString(),
   );

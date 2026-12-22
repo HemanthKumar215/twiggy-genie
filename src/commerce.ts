@@ -49,10 +49,17 @@ export interface MenuParams {
   include_unsafe?: boolean;
 }
 
+/** One order line. In a group order, `for` names the person it belongs to and `yours` marks the account holder's own lines. */
+export type OrderItem = { dish_id: string; name: string; quantity: number; unit_price: number; line_total: number; for?: string; yours?: boolean };
+export type ConfirmInput = { confirmation_id?: string; confirm_high_value?: boolean; confirm_over_budget?: boolean };
+export type ConfirmationRow = {
+  id: string; user_id: string; cart_hash: string; total: number; high_value: number; over_budget: number; expires_at: string; used_at: string | null;
+};
+
 export type OrderView = {
   order_id: string;
   restaurant: { id: string; name: string };
-  items: { dish_id: string; name: string; quantity: number; unit_price: number; line_total: number }[];
+  items: OrderItem[];
   total: number;
   address: string;
   status: OrderStatus;
@@ -438,19 +445,9 @@ export class Commerce {
       throw new AppError('CART_HAS_UNSAFE_ITEMS', 'Remove items that conflict with your diet or allergens first.', 422,
         { items: bad.map((i) => i.dish_id) });
     }
-    const high = cart.total > config.highValueThreshold;
     const limit = opts.max_total !== undefined && Number.isFinite(Number(opts.max_total)) && Number(opts.max_total) > 0
       ? Math.min(user.budget, Number(opts.max_total)) : user.budget;
-    const over = cart.total > limit;
-    const id = newId('cnf');
-    const now = Date.now();
-    const expires = iso(now + config.confirmationTtlSec * 1000);
-    this.db.prepare(
-      `INSERT INTO confirmations (id,user_id,cart_hash,total,high_value,over_budget,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)`,
-    ).run(id, user.id, this.cartHash(user, cart), cart.total, high ? 1 : 0, over ? 1 : 0, iso(now), expires);
-    const required: string[] = [];
-    if (high) required.push('confirm_high_value');
-    if (over) required.push('confirm_over_budget');
+    const { id, expires, high, over, required } = this.issueConfirmation(user, this.cartHash(user, cart), cart.total, limit);
     return {
       confirmation_id: id,
       expires_at: expires,
@@ -472,21 +469,58 @@ export class Commerce {
     };
   }
 
-  placeOrder(user: User, input: { confirmation_id?: string; confirm_high_value?: boolean; confirm_over_budget?: boolean }) {
-    const cid = typeof input.confirmation_id === 'string' ? input.confirmation_id.trim() : '';
-    if (!cid) throw new AppError('CONFIRMATION_REQUIRED', 'place_order needs a confirmation_id from preview_order', 400);
-    const c = this.db.prepare('SELECT * FROM confirmations WHERE id = ?').get(cid) as
-      { id: string; user_id: string; cart_hash: string; total: number; high_value: number; over_budget: number; expires_at: string; used_at: string | null } | undefined;
-    // Another user's id is reported exactly like an unknown id: no cross-user information leak.
-    if (!c || c.user_id !== user.id) throw new AppError('CONFIRMATION_INVALID', 'Unknown confirmation_id. Call preview_order first.', 400);
-    if (c.used_at) throw new AppError('CONFIRMATION_USED', 'This confirmation_id was already used. Call preview_order again.', 409);
-    if (Date.parse(c.expires_at) <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'This confirmation_id has expired. Call preview_order again.', 410);
-
+  placeOrder(user: User, input: ConfirmInput) {
+    const c = this.loadConfirmation(user, input);
     const cart = this.viewCart(user);
     if (!cart.restaurant || !cart.items.length) throw new AppError('CART_EMPTY', 'Your cart is empty', 409);
     if (this.cartHash(user, cart) !== c.cart_hash) {
       throw new AppError('CART_CHANGED', 'The cart changed after the preview. Call preview_order again and re-confirm with the user.', 409);
     }
+    this.checkAcknowledgements(c, input);
+    const items = cart.items.map((i) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity, unit_price: i.unit_price, line_total: i.line_total }));
+    return this.commitOrder(user, c, {
+      restaurantId: cart.restaurant.id, items, total: cart.total, etaMinutes: cart.eta_minutes!,
+      maxPrep: Math.max(...cart.items.map((i) => i.prep_minutes)),
+      afterInsert: () => {
+        this.db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(user.id);
+        this.touchCart(user.id, null);
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------- confirmation internals
+  // Shared by personal and group orders, so both get the same single-use, expiring,
+  // fingerprint-bound confirmation id. The fingerprint is computed by the caller.
+
+  /** Store a confirmation for `hash`. `limit` is the spending limit that triggers confirm_over_budget. */
+  issueConfirmation(user: User, hash: string, total: number, limit: number) {
+    const high = total > config.highValueThreshold;
+    const over = total > limit;
+    const id = newId('cnf');
+    const now = Date.now();
+    const expires = iso(now + config.confirmationTtlSec * 1000);
+    this.db.prepare(
+      `INSERT INTO confirmations (id,user_id,cart_hash,total,high_value,over_budget,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)`,
+    ).run(id, user.id, hash, total, high ? 1 : 0, over ? 1 : 0, iso(now), expires);
+    const required: string[] = [];
+    if (high) required.push('confirm_high_value');
+    if (over) required.push('confirm_over_budget');
+    return { id, expires, high, over, required };
+  }
+
+  /** Look up a confirmation id for this user; rejects unknown, foreign, used and expired ids. */
+  loadConfirmation(user: User, input: ConfirmInput): ConfirmationRow {
+    const cid = typeof input.confirmation_id === 'string' ? input.confirmation_id.trim() : '';
+    if (!cid) throw new AppError('CONFIRMATION_REQUIRED', 'place_order needs a confirmation_id from preview_order', 400);
+    const c = this.db.prepare('SELECT * FROM confirmations WHERE id = ?').get(cid) as ConfirmationRow | undefined;
+    // Another user's id is reported exactly like an unknown id: no cross-user information leak.
+    if (!c || c.user_id !== user.id) throw new AppError('CONFIRMATION_INVALID', 'Unknown confirmation_id. Call preview_order first.', 400);
+    if (c.used_at) throw new AppError('CONFIRMATION_USED', 'This confirmation_id was already used. Call preview_order again.', 409);
+    if (Date.parse(c.expires_at) <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'This confirmation_id has expired. Call preview_order again.', 410);
+    return c;
+  }
+
+  checkAcknowledgements(c: ConfirmationRow, input: ConfirmInput): void {
     if (c.high_value && input.confirm_high_value !== true) {
       throw new AppError('HIGH_VALUE_NOT_ACKNOWLEDGED',
         `This order is ₹${c.total}, above ₹${config.highValueThreshold}. Ask the user to confirm the amount again, then pass confirm_high_value=true.`, 409);
@@ -495,33 +529,33 @@ export class Commerce {
       throw new AppError('OVER_BUDGET_NOT_ACKNOWLEDGED',
         `This order is ₹${c.total}, above the user's budget. Ask the user, then pass confirm_over_budget=true.`, 409);
     }
-    const r = this.restaurants.get(cart.restaurant.id)!;
-    if (!r.is_open) throw new AppError('RESTAURANT_CLOSED', `${r.name} is closed and cannot take orders.`, 409);
+  }
 
+  /** Consume the confirmation and write the order in one transaction (single use even under races). */
+  commitOrder(user: User, c: ConfirmationRow, o: {
+    restaurantId: string; items: OrderItem[]; total: number; etaMinutes: number; maxPrep: number; afterInsert?: (orderId: string) => void;
+  }): OrderView {
+    const r = this.restaurants.get(o.restaurantId)!;
+    if (!r.is_open) throw new AppError('RESTAURANT_CLOSED', `${r.name} is closed and cannot take orders.`, 409);
     const now = Date.now();
-    const maxPrep = Math.max(...cart.items.map((i) => i.prep_minutes));
-    const eta = cart.eta_minutes!;
     // Simulated-minute offsets for each lifecycle step.
     const offsets: Record<string, number> = {
-      ACCEPTED: 1, PREPARING: 2, OUT_FOR_DELIVERY: 2 + maxPrep, DELIVERED: Math.max(eta, 3 + maxPrep),
+      ACCEPTED: 1, PREPARING: 2, OUT_FOR_DELIVERY: 2 + o.maxPrep, DELIVERED: Math.max(o.etaMinutes, 3 + o.maxPrep),
     };
     const ms = config.simSecondsPerMinute * 1000;
     const schedule = Object.fromEntries(Object.entries(offsets).map(([k, m]) => [k, iso(now + m * ms)]));
     const orderId = newId('ord');
-    const items = cart.items.map((i) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity, unit_price: i.unit_price, line_total: i.line_total }));
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      // Single use: the UPDATE only succeeds once, even under concurrent calls.
       const res = this.db.prepare('UPDATE confirmations SET used_at = ? WHERE id = ? AND used_at IS NULL').run(iso(now), c.id);
       if (Number(res.changes) !== 1) throw new AppError('CONFIRMATION_USED', 'This confirmation_id was already used.', 409);
       this.db.prepare(
         `INSERT INTO orders (id,user_id,restaurant_id,confirmation_id,items,total,address,status,eta_minutes,placed_at,schedule,timeline,updated_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ).run(orderId, user.id, r.id, c.id, JSON.stringify(items), cart.total, user.address, 'PLACED', eta, iso(now),
+      ).run(orderId, user.id, r.id, c.id, JSON.stringify(o.items), o.total, user.address, 'PLACED', o.etaMinutes, iso(now),
         JSON.stringify(schedule), JSON.stringify([{ status: 'PLACED', at: iso(now) }]), iso(now));
-      this.db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(user.id);
-      this.touchCart(user.id, null);
+      o.afterInsert?.(orderId);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -608,6 +642,7 @@ export class Commerce {
       const e = byRest.get(o.restaurant.id) ?? { count: 0, dishes: new Map() };
       e.count++;
       for (const i of o.items) {
+        if (i.for !== undefined && !i.yours) continue; // a friend's dish in a group order is not "your usual"
         const d = e.dishes.get(i.dish_id) ?? { name: i.name, qty: 0 };
         d.qty += i.quantity;
         e.dishes.set(i.dish_id, d);
