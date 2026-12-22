@@ -1,11 +1,5 @@
 # Twiggy Genie
 
-[![CI](https://github.com/HemanthKumar215/twiggy-genie/actions/workflows/ci.yml/badge.svg)](https://github.com/HemanthKumar215/twiggy-genie/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/HemanthKumar215/twiggy-genie/actions/workflows/codeql.yml/badge.svg)](https://github.com/HemanthKumar215/twiggy-genie/actions/workflows/codeql.yml)
-[![Live check](https://github.com/HemanthKumar215/twiggy-genie/actions/workflows/live.yml/badge.svg)](https://github.com/HemanthKumar215/twiggy-genie/actions/workflows/live.yml)
-[![Live demo](https://img.shields.io/badge/live-twiggy--genie--qct4.onrender.com-46a758)](https://twiggy-genie-qct4.onrender.com)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-
 Order food from any AI assistant over MCP. This repo contains three pieces:
 
 1. **Twiggy Commerce API**: restaurants, menus, carts, orders and an order-status simulator, seeded from the provided dataset (120 restaurants, 3,000 dishes).
@@ -21,9 +15,9 @@ Order food from any AI assistant over MCP. This repo contains three pieces:
 | Test token | `POST https://twiggy-genie-qct4.onrender.com/api/eval/token` (see below) |
 | Health | https://twiggy-genie-qct4.onrender.com/health |
 
-It runs on Render's free tier, so after 15 idle minutes the first request can take up to about a minute while the instance wakes up. A scheduled GitHub Action (`.github/workflows/live.yml`) requests `/health` every 10 minutes to keep it awake and runs the MCP smoke test daily. Check it yourself with `node scripts/smoke-mcp.ts https://twiggy-genie-qct4.onrender.com`.
+It runs on Render's free tier, so after 15 idle minutes the first request can take up to about a minute while the instance wakes up. Check it end to end with `node scripts/smoke-mcp.ts https://twiggy-genie-qct4.onrender.com`.
 
-Safety rules live in code rather than in a prompt: diet, allergens, closed restaurants, the confirmation id, the second confirmation above ₹2,000 and prompt-injection stripping. See [ARCHITECTURE.md](ARCHITECTURE.md) and [SECURITY.md](SECURITY.md).
+Safety rules live in code rather than in a prompt: diet, allergens, closed restaurants, the confirmation id, the second confirmation above ₹2,000 and prompt-injection stripping. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start
 
