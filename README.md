@@ -26,7 +26,7 @@ Requires Node.js **≥ 22.18** (24 recommended). The code is TypeScript that Nod
 ```bash
 npm install
 npm start                 # http://localhost:3000  (seeds twiggy.db on first run)
-npm test                  # 48 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, agent, LLM loop
+npm test                  # 60 tests: commerce rules, MCP over HTTP, a grader-style trap sweep, security, agent, LLM loop
 npm run eval              # runs all 40 sample intents end to end
 npm run eval -- --extra   # + 10 extra adversarial intents (injections, budget traps, edits, Hinglish)
 ```
@@ -147,6 +147,15 @@ These numbers measure the deterministic planner. I have not run an LLM eval: the
 - **Silent substitution.** "order 10 paneer biryanis" in Pune put 10 × Chilli Paneer in the cart, because search matched the word "paneer" and Pune has no Paneer Biryani. The task "passed" (it asked twice above ₹2,000) but the order was wrong. **Change:** when no dish matches *every* requested word, or the requested cuisine is absent, Genie says so and offers the closest options with the requested quantity. It never adds them silently (`rules.ts`, "be honest" branch).
 - **"no peanuts" read as a dish request.** "Peanut" is in the menu vocabulary (Peanut Chikki), so the parser treated "no peanuts" as a request for peanut dishes and refused the whole order. **Change:** words inside "no / without / allergic to / X-free / X allergy" are excluded from the dish words after stemming. A unit test pins this.
 - **Stale suggestions.** A later "yes" accepted alternatives offered two turns earlier. **Change:** suggestions are cleared every turn unless that turn picks one.
+
+## Security
+
+- **Tokens:** `tg_` bearer tokens are stored only as SHA-256 hashes, expire after 30 days and are revoked on logout. Passwords use scrypt (N=2^14, r=8, p=5), hashed off the event loop.
+- **Data isolation:** every cart and order query is scoped to the token's user. Prices, totals and the delivery address are always computed on the server.
+- **Headers:** a strict CSP (no inline script or style), HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, a Permissions-Policy and `no-store` on API responses. No CORS headers are sent.
+- **Abuse limits:** per-token or per-IP rate limits on `/api`, `/mcp`, chat, signup, login and test tokens (with `Retry-After`), at most 5 live-update streams per user, and a 100 KB body cap.
+- **Errors and logs:** errors are JSON without stack traces. Security events (bad tokens, failed logins, rate limiting) are logged as JSON lines without tokens or request bodies.
+- **Tests:** `test/security.test.ts` checks each of these over HTTP.
 
 ## Deployment
 
