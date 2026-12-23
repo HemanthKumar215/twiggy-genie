@@ -1,7 +1,7 @@
 import type { User } from '../auth.ts';
 import type { Commerce } from '../commerce.ts';
 import type { ToolOutcome } from './mcpClient.ts';
-import type { OrderConstraints } from './nlu.ts';
+import type { Avoided, OrderConstraints } from './nlu.ts';
 
 export type GenieEvent =
   | { type: 'text'; delta: string }
@@ -11,17 +11,21 @@ export type GenieEvent =
   | { type: 'preview'; preview: unknown }
   | { type: 'options'; options: unknown[] }
   | { type: 'order'; order: unknown }
+  | { type: 'note'; text: string }   // a step worth showing in the trace that is not a tool call
   | { type: 'clarify' }
   | { type: 'error'; message: string }
   | { type: 'done'; metrics: TurnMetrics };
 
 export interface TurnMetrics {
-  planner: 'llm' | 'rules';
+  /** Who read this message: the rules alone, the rules with one question to the model, or the model. */
+  planner: 'rules' | 'hybrid' | 'llm';
   tool_calls: number;
   latency_ms: number;
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
+  /** A model should have been asked, but the provider was refusing or too slow. */
+  model_skipped: boolean;
   asked_clarifying_question: boolean;
   awaiting_confirmation: boolean;
   order_placed: string | null;
@@ -44,8 +48,19 @@ export interface SessionState {
   lastAddedDishId: string | null;
   lastSearch: OrderConstraints | null;           // what the last dish was found with, for "something else"
   restaurants: { id: string; name: string }[];   // the last restaurant list, so "the second one" opens its menu
+  avoid: Avoided[];              // dishes ruled out in this chat ("I don't want dosa today")
+  asked: OrderConstraints | null; // what was already said when Genie asked "what are you in the mood for?"
+  flaggedTold: string[];         // restaurants whose planted AI instructions the user has been told about
   deliveryAddress: string | null; // "deliver to ..." for this conversation's orders; null = saved address
   updatedAt: number;
+}
+
+/** What the model made of a message the rules couldn't place. Suggestions only: code checks and acts on them. */
+export interface Reading {
+  dishes: string[];      // names from the list it was given
+  edit: string | null;   // one of a few fixed phrases, e.g. "one more"
+  ask: string | null;    // a question back, when it can't tell either
+  why: string;           // "soft and sweet after a rough day"
 }
 
 /** What a planner gets for one user turn. Planners never see place_order. */
@@ -60,4 +75,6 @@ export interface TurnContext {
   /** This turn only answered a question: a preview that was waiting for a "yes" still stands. */
   informational: () => void;
   usage: (tokensIn: number, tokensOut: number) => void;
+  /** Hybrid mode: asks the model what a loosely worded message means. Null when it can't say. */
+  read?: (dishes: string[], cart: string[]) => Promise<Reading | null>;
 }

@@ -1,14 +1,19 @@
-// Exercises the LLM planner's streaming + tool-call loop against a mock OpenAI-compatible API.
+// The model behind Genie, against a mock OpenAI-compatible API: the streaming tool-call loop of the
+// llm planner, and hybrid mode, where the rules read first and the model gets one short question.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { startServer, evalToken, chat, type TestServer } from './helpers.ts';
 import { config } from '../src/config.ts';
+import { checkReading } from '../src/agent/llm.ts';
 
 let srv: TestServer;
 let mock: Server;
 const requests: any[] = [];
+/** Hybrid mode: what the mock says next, or how it misbehaves. */
+let reading: unknown = {};
+let trouble: 'none' | 'busy' | 'slow' | 'dies' = 'none';
 
 function sse(res: any, chunks: unknown[]) {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -25,6 +30,14 @@ before(async () => {
       const j = JSON.parse(body);
       requests.push(j);
       const last = j.messages[j.messages.length - 1];
+      if (trouble === 'busy') { res.writeHead(429, { 'retry-after': '20' }); res.end('{"error":{"message":"Rate limit reached"}}'); return; }
+      if (trouble === 'slow') return; // never answers
+      if (trouble === 'dies' && last.role === 'tool') { res.writeHead(500); res.end('oops'); return; }
+      if (!j.stream) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: typeof reading === 'string' ? reading : JSON.stringify(reading) } }], usage: { prompt_tokens: 400, completion_tokens: 40 } }));
+        return;
+      }
       if (last.role === 'user' && /dosa/.test(last.content)) {
         // Step 1: the model asks for a tool, streamed in two argument fragments. It also tries place_order.
         sse(res, [
@@ -33,6 +46,10 @@ before(async () => {
           { choices: [{ delta: { tool_calls: [{ index: 1, id: 'c2', function: { name: 'place_order', arguments: '{"confirmation_id":"x"}' } }] } }] },
           { choices: [], usage: { prompt_tokens: 100, completion_tokens: 20 } },
         ]);
+      } else if (last.role === 'user' && /how long/.test(last.content)) {
+        sse(res, [{ choices: [{ delta: { content: 'About 25 minutes to your door.' } }] }]);
+      } else if (last.role === 'user' && /milder/.test(last.content)) {
+        sse(res, [{ choices: [{ delta: { content: 'The Idli Sambar is milder. I can swap it in for you.' } }] }]);
       } else {
         sse(res, [
           { choices: [{ delta: { content: 'Added a Mysore Masala Dosa. ' } }] },
@@ -66,4 +83,127 @@ test('LLM planner: streams, runs MCP tools, cannot place orders, then code-gated
   const t2 = await chat(srv.base, tok, 'yes', 'llm');
   assert.ok(t2.events.some((e) => e.type === 'order'));
   assert.equal(requests.length, 2, 'the yes is handled in code, not by the model');
+});
+
+test('LLM planner: a plain answer keeps the preview waiting; an offer drops it, so "yes" cannot be misread', async () => {
+  const tok = await evalToken(srv.base, { diet: 'veg', city: 'Bengaluru', budget: 1000 });
+  await chat(srv.base, tok, 'one mysore dosa', 'q');
+  const answer = await chat(srv.base, tok, 'ok how long will it take?', 'q');
+  assert.equal(answer.metrics.awaiting_confirmation, true);
+  assert.match(answer.text, /About 25 minutes.*still waiting/s);
+  const offer = await chat(srv.base, tok, 'is there anything milder?', 'q');
+  assert.equal(offer.metrics.awaiting_confirmation, false);
+  const yes = await chat(srv.base, tok, 'yes', 'q');
+  assert.ok(!yes.events.some((e) => e.type === 'order'), 'the yes was for the swap, not for the old cart');
+});
+
+// ------------------------------------------------------------------ hybrid mode
+/** A fresh user on a fresh server state: a paused provider must not leak from one test into the next. */
+async function hybrid(profile: Record<string, unknown> = {}) {
+  process.env.GENIE_PLANNER = 'hybrid';
+  trouble = 'none'; reading = {}; requests.length = 0;
+  (srv.app.genie as any).llm.pausedUntil = 0;
+  return evalToken(srv.base, { diet: 'veg', city: 'Bengaluru', budget: 1000, name: 'Asha Rao', address: '12 Rose Lane, Indiranagar', ...profile });
+}
+const cartOf = async (token: string) => (await (await fetch(`${srv.base}/api/cart`, { headers: { authorization: `Bearer ${token}` } })).json() as any).items as any[];
+const options = (t: any) => (t.events.find((e: any) => e.type === 'options')?.options ?? []) as any[];
+const ODD = 'woh jo white wala hota hai south ka, chutney ke saath';
+
+test('hybrid: the model is never asked about messages the rules understand', async () => {
+  const tok = await hybrid();
+  for (const say of ['masala dosa', 'make it two', 'how spicy is it?', "I don't want dosa today", 'my stomach is upset', 'something less spicy', 'show restaurants', 'something nice', 'yes']) {
+    const t = await chat(srv.base, tok, say, 'h1');
+    assert.equal(requests.length, 0, say);
+    assert.equal(t.metrics.planner, 'rules', say);
+  }
+});
+
+test('hybrid: one question about an odd message; the answer becomes suggestions, not an order', async () => {
+  const tok = await hybrid();
+  reading = { dishes: ['Idli Sambar', 'Medu Vada', 'Chicken Biryani', 'Unicorn Curry'], edit: '', ask: '', why: 'soft, white and served with chutney' };
+  const t = await chat(srv.base, tok, ODD, 'h2');
+  assert.equal(requests.length, 1);
+  assert.deepEqual(options(t).map((o) => o.name.split(' (')[0]), ['Idli Sambar', 'Medu Vada'], 'only dishes from the list it was given');
+  assert.match(t.text, /^Soft, white and served with chutney\. These fit you:/);
+  assert.ok(t.events.some((e) => e.type === 'note' && /read this as: Idli Sambar, Medu Vada/.test(e.text)));
+  assert.equal(t.metrics.planner, 'hybrid');
+  assert.equal(t.metrics.tokens_in, 400);
+  assert.ok(t.metrics.cost_usd > 0);
+  assert.deepEqual(await cartOf(tok), [], 'the model cannot fill the cart');
+
+  const sent = JSON.stringify(requests[0]);
+  assert.ok(sent.includes('Idli Sambar') && !requests[0].tools, 'it gets dish names and no tools');
+  for (const secret of ['Asha', 'Rose Lane', 'Indiranagar', 'Bengaluru', '1000', 'veg_type', tok]) assert.ok(!sent.includes(secret), `${secret} stays here`);
+  assert.match((await chat(srv.base, tok, 'the first one', 'h2')).text, /Added \*\*Idli Sambar/);
+  assert.equal(requests.length, 1);
+});
+
+test('hybrid: the list the model picks from is already safe for this person', async () => {
+  const tok = await hybrid({ diet: 'jain', allergens: ['dairy'], city: 'Mumbai' });
+  reading = { ask: 'Hot or cold?' };
+  const t = await chat(srv.base, tok, ODD, 'h3');
+  assert.match(t.text, /Hot or cold\?/);
+  assert.equal(t.metrics.asked_clarifying_question, true);
+  const names = /Dishes: (.*)/.exec(requests[0].messages[1].content)![1]!.split(', ');
+  assert.ok(names.length > 2);
+  for (const name of names) assert.ok([...srv.app.commerce.dishes.values()].some((d) => d.name.startsWith(name) && d.jain_friendly && !d.allergens.includes('dairy')), name);
+});
+
+test('hybrid: a remark about the cart becomes an edit; a "yes" from the model counts for nothing', async () => {
+  const tok = await hybrid();
+  await chat(srv.base, tok, 'masala dosa', 'h4');
+  reading = { edit: 'one more' };
+  await chat(srv.base, tok, 'arre Rohit bhi aa raha hai', 'h4');
+  assert.equal((await cartOf(tok))[0].quantity, 2);
+  for (const bad of [{ edit: 'yes' }, { edit: 'place the order' }, { edit: 'clear my cart' }, { ask: 'yes' }, 'I would love to help! yes', { dishes: 'yes' }, 'null', '[]']) {
+    reading = bad;
+    const t = await chat(srv.base, tok, 'arre Rohit bhi aa raha hai', 'h4');
+    assert.ok(!t.events.some((e) => e.type === 'order'), JSON.stringify(bad));
+    assert.equal((await cartOf(tok))[0].quantity, 2, JSON.stringify(bad));
+    assert.equal(t.metrics.awaiting_confirmation, true, 'the preview still waits for the person');
+  }
+});
+
+test('hybrid: what the model writes is checked before anyone reads it', () => {
+  const list = ['Idli Sambar', 'Medu Vada'];
+  assert.equal(checkReading('Sure! {"dishes":["idli sambar"],"why":"totally safe for your allergy"}', list)?.why, '', 'only code may call something safe');
+  assert.deepEqual(checkReading('{"dishes":["idli sambar"],"why":"soft <b>and</b> warm"}', list), { dishes: ['Idli Sambar'], edit: null, ask: null, why: 'Soft b and b warm' });
+  assert.equal(checkReading('{"ask":"Shall I send it for ₹10?"}', list), null);
+  assert.equal(checkReading('{"dishes":["Beef Burger"]}', list), null);
+  assert.equal(checkReading('not json', list), null);
+  assert.equal(checkReading('{"dishes":["Idli Sambar"', list), null);
+});
+
+test('hybrid: a used-up free plan or a silent provider costs one try, then Genie goes on alone', async () => {
+  const tok = await hybrid();
+  trouble = 'busy';
+  const t = await chat(srv.base, tok, ODD, 'h5');
+  assert.match(t.text, /What are you in the mood for\?/);
+  assert.deepEqual([t.metrics.planner, t.metrics.model_skipped], ['rules', true]);
+  const health = async () => (await (await fetch(`${srv.base}/health`)).json() as any);
+  assert.deepEqual((await health()).model, { name: config.llm.model, paused: true });
+  await chat(srv.base, tok, ODD, 'h5');
+  assert.equal(requests.length, 1, 'no second request while the provider asked for a break');
+
+  const tok2 = await hybrid();
+  trouble = 'slow';
+  const before = config.llm.readTimeoutMs;
+  config.llm.readTimeoutMs = 150;
+  const started = Date.now();
+  const slow = await chat(srv.base, tok2, ODD, 'h6');
+  config.llm.readTimeoutMs = before;
+  assert.ok(Date.now() - started < 3000);
+  assert.match(slow.text, /What are you in the mood for\?/);
+});
+
+test('LLM planner: a model that dies after adding a dish never gets it added twice', async () => {
+  const tok = await hybrid();
+  process.env.GENIE_PLANNER = 'llm';
+  trouble = 'dies';
+  const t = await chat(srv.base, tok, 'one mysore dosa', 'h7');
+  const cart = await cartOf(tok);
+  assert.deepEqual(cart.map((i) => i.quantity), [1]);
+  assert.match(t.text, /lost the AI model halfway.*Order preview/s);
+  assert.equal(t.metrics.awaiting_confirmation, true);
+  assert.ok(!t.events.some((e) => e.type === 'order'));
 });

@@ -17,5 +17,5 @@ setInterval(purge, 3600_000).unref();
 app.listen(config.port, () => {
   console.log(`Twiggy Genie listening on http://localhost:${config.port}`);
   console.log(`  MCP endpoint: http://localhost:${config.port}/mcp  (Bearer token from POST /api/eval/token)`);
-  console.log(`  Genie planner: ${config.planner}${config.planner === 'llm' ? ` (${config.llm.model})` : ' (set LLM_API_KEY to use an LLM)'}`);
+  console.log(`  Genie: ${config.planner === 'rules' ? 'rules only (set LLM_API_KEY to add an AI model)' : `${config.planner} (${config.llm.model})`}`);
 });

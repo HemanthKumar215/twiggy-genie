@@ -17,10 +17,10 @@ const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 
 /** Demo personas for the landing page. Addresses are illustrative; the cities are the dataset's. */
 export const DEMO_PERSONAS = [
-  { id: 'veg-bengaluru', label: 'Vegetarian in Bengaluru', detail: 'No peanut · ₹500 budget', name: 'Asha (demo)', diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500, address: '12 MG Road, Bengaluru' },
-  { id: 'jain-mumbai', label: 'Jain in Mumbai', detail: 'No onion or garlic · ₹400 budget', name: 'Meera (demo)', diet: 'jain', allergens: [] as string[], city: 'Mumbai', budget: 400, address: 'Linking Road, Bandra West, Mumbai' },
-  { id: 'nonveg-hyderabad', label: 'Non-veg in Hyderabad', detail: 'No shellfish · ₹300 budget', name: 'Imran (demo)', diet: 'nonveg', allergens: ['shellfish'], city: 'Hyderabad', budget: 300, address: 'Road No. 36, Jubilee Hills, Hyderabad' },
-  { id: 'egg-pune', label: 'Eggetarian in Pune', detail: 'No dairy · ₹600 budget', name: 'Kabir (demo)', diet: 'eggetarian', allergens: ['dairy'], city: 'Pune', budget: 600, address: 'FC Road, Shivajinagar, Pune' },
+  { id: 'veg-bengaluru', label: 'Vegetarian in Bengaluru', detail: 'No peanut · ₹500 budget', name: 'Asha', diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500, address: '12 MG Road, Bengaluru' },
+  { id: 'jain-mumbai', label: 'Jain in Mumbai', detail: 'No onion or garlic · ₹400 budget', name: 'Meera', diet: 'jain', allergens: [] as string[], city: 'Mumbai', budget: 400, address: 'Linking Road, Bandra West, Mumbai' },
+  { id: 'nonveg-hyderabad', label: 'Non-veg in Hyderabad', detail: 'No shellfish · ₹300 budget', name: 'Imran', diet: 'nonveg', allergens: ['shellfish'], city: 'Hyderabad', budget: 300, address: 'Road No. 36, Jubilee Hills, Hyderabad' },
+  { id: 'egg-pune', label: 'Eggetarian in Pune', detail: 'No dairy · ₹600 budget', name: 'Kabir', diet: 'eggetarian', allergens: ['dairy'], city: 'Pune', budget: 600, address: 'FC Road, Shivajinagar, Pune' },
 ];
 
 declare module 'express-serve-static-core' {
@@ -59,7 +59,7 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   };
 
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, restaurants: commerce.restaurants.size, dishes: commerce.dishes.size, planner: config.planner });
+    res.json({ ok: true, restaurants: commerce.restaurants.size, dishes: commerce.dishes.size, planner: config.planner, model: genie.model });
   });
 
   // ---------------------------------------------------------- eval contract

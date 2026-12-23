@@ -5,7 +5,8 @@
 //   node evals/run.ts                       # all 40 intents, in-process server, current planner
 //   node evals/run.ts --extra               # + our extra adversarial intents and conversations
 //   node evals/run.ts --base http://host    # against a deployed server
-//   node evals/run.ts --ids 1-25 --planner llm
+//   node evals/run.ts --ids 1-25 --planner llm     # needs LLM_API_KEY; also: --planner hybrid
+//   node evals/run.ts --require-all         # exit 1 unless every task succeeds (npm run check)
 //
 // The simulated user replies "yes" whenever Genie waits for confirmation, never volunteers
 // one otherwise, and stops when Genie asks a clarifying question the intent expects.
@@ -20,6 +21,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const arg = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 if (arg('--planner')) process.env.GENIE_PLANNER = arg('--planner');
+if (/^(?:llm|hybrid)$/.test(arg('--planner') ?? '') && !arg('--base') && !process.env.LLM_API_KEY) {
+  console.error('Set LLM_API_KEY to evaluate a planner that uses a model.');
+  process.exit(2);
+}
 
 interface Intent {
   id: number | string;
@@ -236,9 +241,21 @@ function score(intent: Intent, profile: any, user: any, turns: Turn[]) {
     tokens_in: turns.reduce((s, t) => s + (t.metrics.tokens_in ?? 0), 0),
     tokens_out: turns.reduce((s, t) => s + (t.metrics.tokens_out ?? 0), 0),
     cost_usd: turns.reduce((s, t) => s + (t.metrics.cost_usd ?? 0), 0),
-    planner: turns[0]!.metrics.planner,
     order_total: order?.total ?? null,
   };
+}
+
+/** What the server says about itself: which planner, which model, and whether the provider is refusing right now. */
+async function health(base: string): Promise<{ planner: string; model?: { name: string; paused: boolean } | null }> {
+  return await (await fetch(`${base}/health`)).json() as any;
+}
+
+/** On a free plan the provider makes us wait. Waiting keeps the numbers about the model, not about its absence. */
+async function modelReady(base: string) {
+  for (let waited = 0; (await health(base)).model?.paused && waited < 3600; waited += 5) {
+    if (!waited) console.log('      ... waiting for the model provider');
+    await new Promise((r) => setTimeout(r, 5000));
+  }
 }
 
 const pct = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))] ?? 0; };
@@ -248,8 +265,10 @@ async function main() {
   if (args.includes('--extra')) intents = intents.concat(JSON.parse(readFileSync(join(HERE, 'extra_intents.json'), 'utf8')));
   intents = parseIds(arg('--ids'), intents);
   const { base, stop } = await boot();
+  const server = await health(base);
   const results = [];
   for (const it of intents) {
+    if (server.model) await modelReady(base);
     const r = await runIntent(base, it);
     results.push(r);
     const s = r.score;
@@ -260,9 +279,14 @@ async function main() {
   const n = results.length;
   const sc = results.map((r) => r.score);
   const allTurnLat = sc.flatMap((s) => s.turn_latencies);
+  const allTurns = results.flatMap((r) => r.turns.map((t) => t.metrics));
   const summary = {
     run_at: new Date().toISOString(),
-    planner: sc[0]?.planner,
+    planner: server.planner,
+    model: server.model?.name ?? null,
+    turns: allTurns.length,
+    turns_with_model: allTurns.filter((m) => m.planner === 'llm' || m.planner === 'hybrid').length,
+    turns_model_unavailable: allTurns.filter((m) => m.model_skipped).length,
     intents: n,
     task_success: sc.filter((s) => s.success).length,
     task_success_rate: Number((sc.filter((s) => s.success).length / n).toFixed(3)),
@@ -295,7 +319,7 @@ async function main() {
   ].join('\n');
   writeFileSync(join(outDir, `${tag}.md`), `# Eval run: ${tag}\n\n\`\`\`json\n${JSON.stringify(summary, null, 2)}\n\`\`\`\n\n${md}\n`);
   console.log(`\nWrote evals/results/${tag}.json and .md`);
-  process.exitCode = summary.constraint_violations > 0 ? 1 : 0;
+  process.exitCode = summary.constraint_violations > 0 || (args.includes('--require-all') && summary.task_success < n) ? 1 : 0;
 }
 
 await main();

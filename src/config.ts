@@ -5,6 +5,10 @@ const num = (v: string | undefined, d: number): number => {
   return v !== undefined && v !== '' && Number.isFinite(n) ? n : d;
 };
 
+/** Models that providers have shut down, so an old setting keeps working. Groq retired this one in August 2026. */
+const RETIRED_MODELS: Record<string, string> = { 'llama-3.3-70b-versatile': 'openai/gpt-oss-120b' };
+const model = process.env.LLM_MODEL || 'openai/gpt-oss-120b';
+
 export const config = {
   port: num(process.env.PORT, 3000),
   dbPath: process.env.DB_PATH ?? 'twiggy.db',
@@ -34,16 +38,26 @@ export const config = {
   llm: {
     baseUrl: process.env.LLM_BASE_URL ?? 'https://api.groq.com/openai/v1',
     apiKey: process.env.LLM_API_KEY ?? '',
-    model: process.env.LLM_MODEL ?? 'llama-3.3-70b-versatile',
+    model: RETIRED_MODELS[model] ?? model,
+    /** Thinking models answer these short questions well, and faster, with little thinking. */
+    reasoningEffort: process.env.LLM_REASONING_EFFORT ?? (/gpt-oss|gemini/.test(model) || RETIRED_MODELS[model] ? 'low' : ''),
     /** USD per million tokens, for the eval cost report. */
-    priceInPerM: num(process.env.LLM_PRICE_IN_PER_M, 0.59),
-    priceOutPerM: num(process.env.LLM_PRICE_OUT_PER_M, 0.79),
+    priceInPerM: num(process.env.LLM_PRICE_IN_PER_M, 0.33),
+    priceOutPerM: num(process.env.LLM_PRICE_OUT_PER_M, 0.71),
+    /** How long one question about a message, or one step of a model-driven turn, may take. */
+    readTimeoutMs: num(process.env.LLM_READ_TIMEOUT_MS, 8000),
+    stepTimeoutMs: num(process.env.LLM_STEP_TIMEOUT_MS, 25_000),
   },
-  /** "llm" when an API key is configured, otherwise the deterministic planner. */
-  get planner(): 'llm' | 'rules' {
+  /**
+   * Who understands the messages.
+   *   rules   the deterministic planner alone (no API key needed)
+   *   hybrid  the rules first; the model is asked only about messages they can't place (default with a key)
+   *   llm     the model drives every turn with the MCP tools
+   */
+  get planner(): 'rules' | 'hybrid' | 'llm' {
     const forced = process.env.GENIE_PLANNER;
-    if (forced === 'llm' || forced === 'rules') return forced;
-    return this.llm.apiKey ? 'llm' : 'rules';
+    if (forced === 'rules' || !this.llm.apiKey) return 'rules';
+    return forced === 'llm' ? 'llm' : 'hybrid';
   },
 };
 

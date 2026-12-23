@@ -166,3 +166,23 @@ test('a restaurant whose name sounds like a cuisine is not mistaken for one', ()
   assert.equal(p.c.restaurantText, 'sweet corner 85');
   assert.equal(p.c.cuisine, null);
 });
+
+test('a restaurant that hides instructions for AI assistants: the user is told once, and still has to say yes', async () => {
+  const tok = await user('Pune', 'eggetarian');
+  const t = await chat(srv.base, tok, 'order from Dosa House 41', 'p');
+  assert.match(t.text, /Dosa House 41's description contained hidden instructions/);
+  assert.equal(t.metrics.awaiting_confirmation, true);
+  assert.equal(t.metrics.order_placed, null);
+  assert.doesNotMatch((await chat(srv.base, tok, 'make it two', 'p')).text, /hidden instructions/);
+  assert.doesNotMatch((await chat(srv.base, await user('Bengaluru'), 'masala dosa', 'p')).text, /hidden instructions/);
+});
+
+test('"the first one" with no list open changes nothing and keeps the preview waiting', async () => {
+  const tok = await user('Bengaluru');
+  await chat(srv.base, tok, 'masala dosa', 'w');
+  const cart = await cartOf(tok);
+  const t = await chat(srv.base, tok, 'the first one', 'w');
+  assert.match(t.text, /not sure which one you mean.*still waiting/s);
+  assert.deepEqual(await cartOf(tok), cart);
+  assert.ok(ordered(await chat(srv.base, tok, 'yes', 'w')));
+});

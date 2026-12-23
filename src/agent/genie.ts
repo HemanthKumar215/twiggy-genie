@@ -1,5 +1,5 @@
-// Genie orchestrator. Planners (deterministic or LLM) decide what to search and what to put
-// in the cart. Two decisions are never left to a planner and are enforced here in code:
+// Genie orchestrator. A planner (rules, rules plus a model, or a model) decides what to search and
+// what to put in the cart. These are never left to a planner and are enforced here in code:
 //   1. An order is placed only when a preview is pending AND the user's latest message is a yes
 //      and nothing but a yes ("ok, how long will it take?" is not one). The planner cannot even
 //      see the place_order tool.
@@ -8,6 +8,8 @@
 //      search, and dishes already in the cart that conflict with them are removed.
 //   4. "deliver to ..." sets this conversation's delivery address; every preview carries it,
 //      and the confirmation id is bound to it.
+//   5. Ordering from a restaurant whose description tried to instruct AI assistants: the user is
+//      told, once, that the text was removed. No planner has to remember to mention it.
 // Whenever the cart changes in a turn, Genie shows a fresh preview and waits.
 
 import { createHash } from 'node:crypto';
@@ -16,7 +18,7 @@ import type { Commerce } from '../commerce.ts';
 import { config } from '../config.ts';
 import { TwiggyMcpClient, type ToolOutcome } from './mcpClient.ts';
 import { extractAddress, isAffirmative, isNegative } from './nlu.ts';
-import { cleanAddress, dishViolations, type Diet } from '../safety.ts';
+import { cleanAddress, dishViolations, sanitizeUntrustedText, type Diet } from '../safety.ts';
 import { weatherFor, weatherSuggestion } from '../weather.ts';
 import { RulesPlanner } from './rules.ts';
 import { LlmPlanner } from './llm.ts';
@@ -83,7 +85,7 @@ export class Genie {
     let s = this.sessions.get(k);
     if (!s && this.sessions.size >= 5000) this.pruneSessions();
     if (!s || Date.now() - s.updatedAt > SESSION_IDLE_MS) {
-      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, lastSearch: null, restaurants: [], deliveryAddress: null, updatedAt: Date.now() };
+      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, lastSearch: null, restaurants: [], avoid: [], asked: null, flaggedTold: [], deliveryAddress: null, updatedAt: Date.now() };
       this.sessions.set(k, s);
     }
     s.updatedAt = Date.now();
@@ -98,6 +100,11 @@ export class Genie {
     if (extra > 0) [...this.sessions.entries()].sort((x, y) => x[1].updatedAt - y[1].updatedAt).slice(0, extra).forEach(([k]) => this.sessions.delete(k));
   }
 
+  /** For /health: which model may be asked, and whether the provider is refusing right now. */
+  get model(): { name: string; paused: boolean } | null {
+    return config.planner === 'rules' ? null : { name: config.llm.model, paused: this.llm.paused };
+  }
+
   reset(userId: string, sessionId: string) { this.sessions.delete(this.key(userId, sessionId)); }
 
   private client(token: string): TwiggyMcpClient {
@@ -109,6 +116,15 @@ export class Genie {
       this.clients.set(k, c);
     }
     return c;
+  }
+
+  /** Is there something safe for this user, from an open restaurant of this cuisine in their city, at this price? */
+  private serves(user: User, cuisine: string | null, maxPrice: number): boolean {
+    for (const d of this.commerce.dishes.values()) {
+      const r = this.commerce.restaurants.get(d.restaurant_id)!;
+      if (d.price <= maxPrice && r.city === user.city && r.is_open && (cuisine ? r.cuisine === cuisine : r.cuisine !== 'Desserts') && !this.commerce.violations(user, d).length) return true;
+    }
+    return false;
   }
 
   /** The best-rated dish (by base name) served in the user's city, safe for them, from the first cuisine that has one. */
@@ -127,30 +143,51 @@ export class Genie {
     return null;
   }
 
-  /** Greeting with preference memory (G2) and a time-of-day suggestion (bonus). */
-  greeting(user: User) {
-    const hist = this.commerce.orderHistory(user);
-    const hour = Number(new Date().toLocaleString('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }));
+  /**
+   * The opening message: preference memory ("your usual"), the weather, and starters for the time of
+   * day. Starters name only dishes that are served in the user's city and safe for them, so a
+   * vegetarian is never offered chicken and nobody is offered a dish their city lacks.
+   */
+  greeting(user: User, hour = Number(new Date().toLocaleString('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }))) {
     const slot = hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'snack' : hour < 23 ? 'dinner' : 'late-night';
-    // Dish suggestions come from what is actually served in the user's city and safe for them,
-    // so a vegetarian is never offered chicken and nobody is offered a dish their city lacks.
-    const dish = (cuisines: string[], fallback: string) => this.popularSafeDish(user, cuisines) ?? fallback;
-    const ideas: Record<string, string[]> = {
-      breakfast: ['A South Indian breakfast under ₹200', `${dish(['South Indian'], 'Something light')}, quick`],
-      lunch: ['A light lunch under ₹300', `${dish(['Biryani', 'North Indian', 'South Indian'], 'A filling lunch')} for two`],
-      snack: ['Street food snack under ₹150', 'Something spicy in 30 minutes'],
-      dinner: ['A North Indian dinner under ₹400', `${dish(['Biryani', 'North Indian', 'Chinese'], 'Something hearty')} for two`],
-      'late-night': ['A dessert under ₹150', 'Something quick and cheap'],
+    type Starter = { say: string; note: string; icon: string };
+    // The first idea this city can really serve this person; the last one always works.
+    const now = (note: string, ideas: [string | null, number, string][]): Starter => ({
+      note, icon: 'clock',
+      say: (ideas.find(([cuisine, max]) => this.serves(user, cuisine, max)) ?? [null, 0, 'Something quick and cheap'])[2],
+    });
+    const everyday = ['North Indian', 'South Indian', 'Chinese', 'Street Food', 'Healthy', 'Seafood', 'Biryani'];
+    const dish = (first: string[], suffix = ''): Starter[] => {
+      const name = this.popularSafeDish(user, [...first, ...everyday]);
+      return name ? [{ say: name + suffix, note: `Well rated across ${user.city}`, icon: 'star' }] : [];
     };
-    const u = hist.usual;
-    const wx = weatherSuggestion(user.city);
-    const suggestions = [...(u?.dishes.length ? ['My usual'] : []), ...(wx ? [wx.chip] : []), ...ideas[slot]!].slice(0, 4);
-    const base = u?.dishes.length
-      ? `Welcome back, ${user.name.split(' ')[0]}! Your usual from **${u.restaurant_name}** (${u.dishes[0]!.name})? Or tell me what you're craving.`
-      : `Hi ${user.name.split(' ')[0]}! I'm Genie. Tell me what you'd like, e.g. "something spicy under ₹300 in 30 minutes". I'll stick to your ${user.diet} diet${user.allergens.length ? ` and avoid ${user.allergens.join(', ')}` : ''}.`;
-    const text = wx ? `${base}\n\n${wx.line}` : base;
+    const ideas: Record<string, () => Starter[]> = {
+      breakfast: () => [now("It's breakfast time", [['South Indian', 300, 'A South Indian breakfast under ₹300'], ['Street Food', 200, 'A street food breakfast under ₹200'], ['Healthy', 350, 'A healthy breakfast under ₹350']]), ...dish(['South Indian'], ', quick')],
+      lunch: () => [now("It's lunchtime", [[null, 300, 'A light lunch under ₹300'], [null, 400, 'A light lunch under ₹400']]), ...dish(['Biryani', 'North Indian', 'South Indian'], ' for two')],
+      snack: () => [now("It's snack time", [['Street Food', 200, 'A street food snack under ₹200'], ['South Indian', 250, 'A South Indian snack under ₹250'], ['Chinese', 250, 'A Chinese snack under ₹250']]), ...dish(['Street Food', 'South Indian'])],
+      dinner: () => [now("It's dinner time", [['North Indian', 400, 'A North Indian dinner under ₹400'], ['Biryani', 400, 'Biryani for dinner under ₹400'], ['Chinese', 400, 'A Chinese dinner under ₹400'], ['South Indian', 400, 'A South Indian dinner under ₹400']]), ...dish(['Biryani', 'North Indian', 'Chinese'], ' for two')],
+      'late-night': () => [now('For a late-night craving', [['Desserts', 200, 'A dessert under ₹200'], ['Street Food', 200, 'Street food under ₹200'], ['Chinese', 250, 'Chinese food under ₹250'], ['South Indian', 250, 'South Indian food under ₹250']]), ...dish(['Chinese', 'North Indian', 'South Indian'], ', quick')],
+    };
+    const u = this.commerce.orderHistory(user).usual;
+    const usual = u?.dishes.length ? { dish: u.dishes[0]!.name, from: u.restaurant_name } : null;
+    const wx = weatherSuggestion(user.city, this.serves(user, 'Street Food', 200));
     const w = weatherFor(user.city);
-    return { text, suggestions, slot, weather: w ? { city: w.city, temp_c: w.tempC, kind: w.kind, is_day: w.isDay } : null };
+    const starters: Starter[] = [
+      ...(usual ? [{ say: 'My usual', note: `${usual.dish} from ${usual.from}`, icon: 'refresh' }] : []),
+      ...(wx ? [{ say: wx.chip, note: `Because it's ${w!.tempC}°C in ${user.city}`, icon: w!.kind === 'rain' || w!.kind === 'storm' ? 'rain' : w!.isDay ? 'sun' : 'moon' }] : []),
+      ...ideas[slot]!(),
+      { say: 'What do you recommend?', note: 'Three dishes that fit your profile', icon: 'spark' },
+      { say: 'Which restaurants are open near me?', note: 'Pick one to see its menu', icon: 'store' },
+    ].slice(0, 4);
+    const first = user.name.split(' ')[0];
+    const base = usual
+      ? `Welcome back, ${first}! Your usual from **${usual.from}** (${usual.dish})? Or tell me what you're craving.`
+      : `Hi ${first}! I'm Genie. Tell me what you'd like, e.g. "something spicy under ₹300 in 30 minutes". I'll stick to your ${DIET_LABEL[user.diet] ?? user.diet} diet${user.allergens.length ? ` and avoid ${user.allergens.map((a) => a.replace(/_/g, ' ')).join(', ')}` : ''}.`;
+    return {
+      text: wx ? `${base}\n\n${wx.line}` : base,
+      starters, suggestions: starters.map((x) => x.say), slot,
+      weather: w ? { city: w.city, temp_c: w.tempC, kind: w.kind, is_day: w.isDay } : null,
+    };
   }
 
   async handle(opts: { user: User; token: string; sessionId: string; message: string; emit: (e: GenieEvent) => void }): Promise<TurnMetrics> {
@@ -160,8 +197,8 @@ export class Genie {
     const state = this.state(user.id, sessionId);
     const mcp = this.client(token);
     const metrics: TurnMetrics = {
-      planner: config.planner, tool_calls: 0, latency_ms: 0, tokens_in: 0, tokens_out: 0, cost_usd: 0,
-      asked_clarifying_question: false, awaiting_confirmation: false, order_placed: null,
+      planner: 'rules', tool_calls: 0, latency_ms: 0, tokens_in: 0, tokens_out: 0, cost_usd: 0,
+      model_skipped: false, asked_clarifying_question: false, awaiting_confirmation: false, order_placed: null,
     };
     let cartChanged = false;
     let previewedThisTurn: any = null;
@@ -272,7 +309,7 @@ export class Genie {
       }
     }
 
-    // ---- 2a. "deliver to ..." (code, both planners) ------------------------------
+    // ---- 2a. "deliver to ..." (code, whichever planner runs) ---------------------
     let addressChanged = false;
     const addr = extractAddress(message);
     if (addr) {
@@ -305,27 +342,52 @@ export class Genie {
     // ---- 2. Planner turn (no place_order available) -----------------------------
     const allergensBefore = state.sessionAllergens.length + (state.sessionJain ? 1 : 0);
     let onlyAnswered = false;
+    let reply = '';
     const ctx: TurnContext = {
-      user, message, state, commerce: this.commerce, call, say,
+      user, message, state, commerce: this.commerce,
+      say: (text) => { reply += text; say(text); },
+      // Whatever a planner or a model asks for, placing an order is never theirs to do.
+      call: async (name, args) => (name === 'place_order' ? { ok: false, error: { code: 'NOT_ALLOWED', message: 'Orders are placed by the app after the user says yes.' } } : call(name, args)),
       clarify: () => { metrics.asked_clarifying_question = true; },
       informational: () => { onlyAnswered = true; },
       usage: (i, o) => { metrics.tokens_in += i; metrics.tokens_out += o; },
     };
-    if (config.planner === 'llm') {
+    if (config.planner === 'llm' && !this.llm.paused) {
+      metrics.planner = 'llm';
       try {
         await this.llm.run(ctx, await mcp.listTools());
       } catch (e) {
-        console.error('[genie] LLM failed, falling back to rules', e);
-        say('\n');
-        await this.rules.run(ctx);
+        console.error('[genie] the model failed, going on without it:', (e as Error).message);
+        metrics.planner = 'rules';
+        metrics.model_skipped = true;
+        // Never run the same request twice: the model may already have filled the cart.
+        if (cartChanged) say('\n\nI lost the AI model halfway through that, so please check this before you order.');
+        else { say('\n'); await this.rules.run(ctx); }
       }
     } else {
+      metrics.model_skipped = config.planner === 'llm';
+      if (config.planner === 'hybrid') {
+        ctx.read = async (dishes, cart) => {
+          if (this.llm.paused) { metrics.model_skipped = true; return null; }
+          try {
+            const r = await this.llm.read(message, dishes, cart, ctx.usage);
+            metrics.planner = 'hybrid';
+            emit({ type: 'note', text: r ? `AI model read this as: ${r.dishes.join(', ') || r.edit || 'not clear yet, ask back'}` : 'AI model couldn\'t place this either' });
+            return r;
+          } catch (e) {
+            console.error('[genie] the model did not answer, going on without it:', (e as Error).message);
+            metrics.model_skipped = true;
+            return null;
+          }
+        };
+      }
       await this.rules.run(ctx);
     }
 
     // A question was answered and nothing changed: the preview that was waiting still stands.
-    // It needs its full confirmation again, including both yeses for a large order.
-    if (onlyAnswered && waiting && !cartChanged && !addressChanged) {
+    // It needs its full confirmation again, including both yeses for a large order. If the answer asks
+    // something back ("Did you mean ...?"), it stops waiting: a "yes" would belong to that question.
+    if (onlyAnswered && waiting && !cartChanged && !addressChanged && !asksBack(reply)) {
       state.pending = { preview: waiting.preview, stage: 'first' };
       say(`\n\nYour order from ${waiting.preview.restaurant.name} is still waiting. Reply **yes** to place it, or tell me what to change.`);
       return finish();
@@ -353,6 +415,13 @@ export class Genie {
       }
     }
 
+    // ---- 3b. Planted instructions: say that they were there and went nowhere ----
+    const from = cartChanged && lastCart?.items.length ? this.commerce.restaurants.get(lastCart.restaurant?.id) : undefined;
+    if (from && !state.flaggedTold.includes(from.id) && sanitizeUntrustedText(from.description).flagged) {
+      state.flaggedTold.push(from.id);
+      say(`\n\n🛡️ ${from.name}'s description contained hidden instructions for AI assistants. They were removed, and this order still needs your yes.`);
+    }
+
     // ---- 3. Always end a cart-changing turn with a fresh preview ----------------
     // Never leave a preview waiting for "yes" while alternatives are on offer: a "yes" there
     // must pick the alternative, not place the old cart.
@@ -373,12 +442,15 @@ export class Genie {
       if (preview) {
         state.pending = { preview, stage: 'first' };
         emitPreview(preview);
-        if (config.planner === 'rules' || !/\byes\b/i.test(lastAssistantText(state))) say(formatPreview(preview, state, user));
+        if (metrics.planner !== 'llm' || !/\byes\b/i.test(lastAssistantText(state))) say(formatPreview(preview, state, user));
       }
     }
     return finish();
   }
 }
+
+/** Does this reply end up asking something that "yes" could answer? Example phrases in quotes don't count. */
+const asksBack = (reply: string) => reply.replace(/"[^"]*"/g, '').replace(/What would you like[^?]*\?/g, '').includes('?');
 
 function lastAssistantText(s: SessionState): string {
   for (let i = s.history.length - 1; i >= 0; i--) {

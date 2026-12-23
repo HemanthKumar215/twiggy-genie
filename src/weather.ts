@@ -53,12 +53,14 @@ export function startWeather(): void {
 }
 
 /** A greeting line and a suggestion chip for notable weather; null when nothing is worth saying. */
-export function weatherSuggestion(city: string): { line: string; chip: string; weather: Weather } | null {
+export function weatherSuggestion(city: string, streetFood = true): { line: string; chip: string; weather: Weather } | null {
   const w = weatherFor(city);
   if (!w) return null;
   switch (w.kind) {
     case 'rain': case 'storm':
-      return { weather: w, line: `It's raining in ${city} (${w.tempC}°C): good weather for something hot from a street food stall.`, chip: 'Street food snack under ₹200' };
+      return streetFood
+        ? { weather: w, line: `It's raining in ${city} (${w.tempC}°C): good weather for something hot from a street food stall.`, chip: 'Street food snack under ₹200' }
+        : { weather: w, line: `It's raining in ${city} (${w.tempC}°C): good weather for something hot and spicy.`, chip: 'Something spicy under ₹350' };
     case 'hot':
       return { weather: w, line: `It's ${w.tempC}°C in ${city}, so maybe something light.`, chip: 'Something light under ₹300' };
     case 'cold':
