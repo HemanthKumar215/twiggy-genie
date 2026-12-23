@@ -4,11 +4,13 @@
   "description": "Twiggy commerce API + remote MCP server + Genie ordering agent",
   "main": "src/index.ts",
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/index.ts",
-    "dev": "node --watch --disable-warning=ExperimentalWarning src/index.ts",
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/index.ts",
+    "dev": "node --watch --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/index.ts",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "eval": "node --disable-warning=ExperimentalWarning evals/run.ts"
+    "eval": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning evals/run.ts",
+    "ui-check": "node --disable-warning=ExperimentalWarning scripts/ui-check.ts",
+    "check": "npm run typecheck && npm test && npm run eval -- --extra --require-all --tag check && npm run ui-check"
   },
   "license": "MIT",
   "type": "module",
