@@ -157,3 +157,22 @@ test('Group checkout can go to another address too', async () => {
   const o = await call('POST', `/api/groups/${g.group_id}/order`, host, { confirmation_id: p.confirmation_id });
   assert.equal(o.status, 201); assert.equal(o.body.address, 'Hostel B, Room 12');
 });
+
+test('an address or name that is not text is refused, never stored as "[object Object]"', async () => {
+  const host = await user();
+  await call('POST', '/api/cart/items', host, { dish_id: safeVegDish().id, quantity: 1 });
+  for (const bad of [{ isTrusted: true }, 12345, ['a street']]) {
+    const r = await call('POST', '/api/orders/preview', host, { delivery_address: bad });
+    assert.equal(r.status, 400, JSON.stringify(bad)); assert.equal(r.body.error.code, 'INVALID_ADDRESS');
+  }
+  const g = (await call('POST', '/api/groups', host, {})).body.group;
+  await call('POST', `/api/groups/${g.group_id}/lock`, host, { locked: true });
+  assert.equal((await call('POST', `/api/groups/${g.group_id}/preview`, host, { delivery_address: { isTrusted: true } })).body.error.code, 'INVALID_ADDRESS');
+  assert.equal((await call('POST', `/api/groups/${g.group_id}/preview`, host, {})).body.delivery_address, SAVED);
+
+  assert.equal((await call('PUT', '/api/me', host, { address: { a: 1 } })).body.error.code, 'INVALID_PROFILE');
+  assert.equal((await call('PUT', '/api/me', host, { address: '   ', name: null })).body.address, SAVED, 'blank and null leave the profile alone');
+  const res = await fetch(srv.base + '/api/eval/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ diet: 'veg', allergens: [], city: 'Pune', budget: 500, name: null, address: null }) });
+  const u = ((await res.json()) as any).user;
+  assert.equal(u.address, 'Pune city centre'); assert.notEqual(u.name, 'null');
+});

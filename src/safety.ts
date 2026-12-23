@@ -7,7 +7,8 @@
  */
 export function cleanAddress(v: unknown): string | null {
   if (v === undefined || v === null || v === '') return null;
-  const s = String(v).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (typeof v !== 'string') return ''; // an object or number sent by mistake is refused, never stringified
+  const s = v.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
   return s.length >= 5 && s.length <= 200 ? s : '';
 }
 

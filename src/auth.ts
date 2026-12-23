@@ -121,6 +121,13 @@ export interface ProfileInput {
   name?: unknown; address?: unknown; city?: unknown; diet?: unknown; allergens?: unknown; budget?: unknown;
 }
 
+/** Optional one-line text: missing, null or blank means "not given"; anything that isn't text is refused. */
+function optionalText(v: unknown, field: string, max: number): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'string') throw new AppError('INVALID_PROFILE', `${field} must be text`);
+  return v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || undefined;
+}
+
 export function validateProfile(p: ProfileInput, partial = false) {
   const out: Partial<Pick<User, 'name' | 'address' | 'city' | 'diet' | 'allergens' | 'budget'>> = {};
   if (p.city !== undefined || !partial) {
@@ -150,8 +157,10 @@ export function validateProfile(p: ProfileInput, partial = false) {
     if (!Number.isFinite(b) || b < 50 || b > 100000) throw new AppError('INVALID_PROFILE', 'budget must be between 50 and 100000');
     out.budget = Math.round(b);
   }
-  if (p.name !== undefined) out.name = String(p.name).slice(0, 80);
-  if (p.address !== undefined) out.address = String(p.address).slice(0, 200);
+  const name = optionalText(p.name, 'name', 80);
+  if (name) out.name = name;
+  const address = optionalText(p.address, 'address', 200);
+  if (address) out.address = address;
   return out;
 }
 

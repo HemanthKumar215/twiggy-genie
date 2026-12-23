@@ -556,7 +556,7 @@ function renderGroup(g) {
   $('#g-add')?.addEventListener('click', openGroupMenu);
   $('#g-lock')?.addEventListener('click', () => groupAction('lock', { locked: true }));
   $('#g-unlock')?.addEventListener('click', () => groupAction('lock', { locked: false }));
-  $('#g-review')?.addEventListener('click', openGroupPreview);
+  $('#g-review')?.addEventListener('click', () => openGroupPreview()); // not the bare function: it would get the click event as the address
   $('#g-cancel')?.addEventListener('click', () => { if (confirm('Cancel this group order for everyone?')) groupAction('cancel'); });
   $('#g-close')?.addEventListener('click', () => { sessionStorage.setItem('twiggy_group_hidden', g.group_id); renderGroup(null); });
   $('#g-copy')?.addEventListener('click', async () => {
