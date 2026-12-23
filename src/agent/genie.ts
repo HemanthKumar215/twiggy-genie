@@ -4,23 +4,27 @@
 //      and nothing but a yes ("ok, how long will it take?" is not one). The planner cannot even
 //      see the place_order tool.
 //   2. Orders above ₹2,000 (or above the user's budget) need a second "yes".
-//   3. Allergies mentioned in chat ("my friend can't have gluten") are forwarded on every
-//      search, and dishes already in the cart that conflict with them are removed.
-//   4. "deliver to ..." sets this conversation's delivery address; every preview carries it,
-//      and the confirmation id is bound to it.
+//   3. Allergies mentioned in chat ("allergic to peanuts and milk", "can't have gluten") are said back,
+//      forwarded on every search, and dishes already in the cart that conflict with them are removed.
+//      One the menus don't track ("sesame") is named as such; one nobody named is asked about.
+//   4. "deliver to ..." sets this conversation's delivery address; every preview carries it, and the
+//      confirmation id is bound to it. "Send it to my mom" gets no preview until there is an address.
 //   5. Ordering from a restaurant whose description tried to instruct AI assistants: the user is
 //      told, once, that the text was removed. No planner has to remember to mention it.
 // Whenever the cart changes in a turn, Genie shows a fresh preview and waits.
 
 import { createHash } from 'node:crypto';
 import type { User } from '../auth.ts';
-import type { Commerce } from '../commerce.ts';
+import type { Commerce, Dish } from '../commerce.ts';
 import { config } from '../config.ts';
 import { TwiggyMcpClient, type ToolOutcome } from './mcpClient.ts';
-import { extractAddress, isAffirmative, isNegative } from './nlu.ts';
-import { cleanAddress, dishViolations, sanitizeUntrustedText, type Diet } from '../safety.ts';
+import { cannotHave, namedAllergens, type CannotHave } from './allergies.ts';
+import { extractAddress, extractTime, looksLikeAddress } from './delivery.ts';
+import { isAffirmative, isNegative, parse, readable } from './nlu.ts';
+import { cleanAddress, dishViolations, isTagged, sanitizeUntrustedText, type Diet } from '../safety.ts';
+import { fromHindi } from '../hindi.ts';
 import { weatherFor, weatherSuggestion } from '../weather.ts';
-import { RulesPlanner } from './rules.ts';
+import { allergenName, dishNames, dishVocabulary, listed, placeNames, RulesPlanner } from './rules.ts';
 import { LlmPlanner } from './llm.ts';
 import type { GenieEvent, SessionState, TurnContext, TurnMetrics } from './types.ts';
 
@@ -53,12 +57,20 @@ function chatDiet(user: User, s: SessionState): Diet {
   return s.sessionJain ? 'jain' : user.diet;
 }
 
+/** Everything to leave out: the profile's allergens and the ones said in this chat. Split by whether the menus track them. */
+function allergensOf(p: any, s?: SessionState): { checked: string[]; unlisted: string[] } {
+  const all = [...new Set<string>([...(p.checked_for?.allergens ?? []), ...(p.checked_for?.unverified_allergens ?? []), ...(s?.sessionAllergens ?? [])])];
+  return { checked: all.filter(isTagged), unlisted: all.filter((a) => !isTagged(a)) };
+}
+
 export function formatPreview(p: any, s?: SessionState, user?: User): string {
   const lines = p.items.map((i: any) => `• ${i.quantity} × ${i.name}: ${rupee(i.line_total)}`).join('\n');
   const warn: string[] = [];
   if (p.high_value) warn.push(`This order is above ${rupee(config.highValueThreshold)}, so I'll ask you to confirm twice.`);
   if (p.over_budget) warn.push(`Heads-up: that's above your ${rupee(p.budget)} budget.`);
-  const allergens = [...new Set([...(p.checked_for?.allergens ?? []), ...(s?.sessionAllergens ?? [])])].map((a: string) => a.replace(/_/g, ' '));
+  const { checked, unlisted } = allergensOf(p, s);
+  if (unlisted.length) warn.push(`The menus don't say which dishes contain ${listed(unlisted, 'or')}, so please ask the restaurant before you say yes.`);
+  const allergens = checked.map((a) => a.replace(/_/g, ' '));
   const diet = user && s ? chatDiet(user, s) : p.checked_for?.diet;
   return `\n\n🛒 **Order preview: ${p.restaurant.name}**\n${lines}\n**Total ${rupee(p.total)}** · about ${p.eta_minutes} min`
     + `\n📍 Deliver to: **${p.delivery_address}**${p.delivery_address_is_saved === false ? ' (this order only)' : ''}`
@@ -85,7 +97,7 @@ export class Genie {
     let s = this.sessions.get(k);
     if (!s && this.sessions.size >= 5000) this.pruneSessions();
     if (!s || Date.now() - s.updatedAt > SESSION_IDLE_MS) {
-      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, lastSearch: null, restaurants: [], avoid: [], asked: null, flaggedTold: [], deliveryAddress: null, updatedAt: Date.now() };
+      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, lastSearch: null, restaurants: [], avoid: [], asked: null, needsAllergy: null, needsAddress: null, flaggedTold: [], deliveryAddress: null, updatedAt: Date.now() };
       this.sessions.set(k, s);
     }
     s.updatedAt = Date.now();
@@ -182,12 +194,38 @@ export class Genie {
     const first = user.name.split(' ')[0];
     const base = usual
       ? `Welcome back, ${first}! Your usual from **${usual.from}** (${usual.dish})? Or tell me what you're craving.`
-      : `Hi ${first}! I'm Genie. Tell me what you'd like, e.g. "something spicy under ₹300 in 30 minutes". I'll stick to your ${DIET_LABEL[user.diet] ?? user.diet} diet${user.allergens.length ? ` and avoid ${user.allergens.map((a) => a.replace(/_/g, ' ')).join(', ')}` : ''}.`;
+      : `Hi ${first}! I'm Genie. Tell me what you'd like, e.g. "something spicy under ₹300 in 30 minutes". I'll stick to your ${DIET_LABEL[user.diet] ?? user.diet} diet${user.allergens.some(isTagged) ? ` and avoid ${user.allergens.filter(isTagged).map((a) => a.replace(/_/g, ' ')).join(', ')}` : ''}.`
+        + (user.allergens.every(isTagged) ? '' : ` The menus don't list ${listed(user.allergens.filter((a) => !isTagged(a)), 'or')}, so please ask the restaurant about that.`);
     return {
       text: wx ? `${base}\n\n${wx.line}` : base,
       starters, suggestions: starters.map((x) => x.say), slot,
       weather: w ? { city: w.city, temp_c: w.tempC, kind: w.kind, is_day: w.isDay } : null,
     };
+  }
+
+  /** Remembers the allergies someone just told us about, and says so: what will be left out, and what nobody can check. */
+  private noteAllergies(user: User, s: SessionState, said: CannotHave): string {
+    const known = [...new Set([...user.allergens, ...s.sessionAllergens])];
+    if (said.unnamed) return `🛡️ I'm already leaving out ${listed(known.map(allergenName), 'and')}. If there's another allergy, tell me which.`;
+    const onion: string[] = said.allergic.filter((a) => a === 'onion' || a === 'garlic');
+    const named = said.allergic.filter((a) => !onion.includes(a));
+    s.sessionAllergens.push(...named.filter((a) => !known.includes(a)));
+    if (onion.length) s.sessionJain = true;
+    const checked = named.filter(isTagged), unlisted = named.filter((a) => !isTagged(a));
+    return [
+      checked.length ? (checked.every((a) => known.includes(a)) ? `🛡️ I'm already leaving out ${listed(checked.map(allergenName))}.` : `🛡️ Noted: no ${listed(checked.map(allergenName), 'or')} for the rest of this chat.`) : '',
+      onion.length ? `🛡️ Noted: no ${listed(onion, 'or')}, so only Jain-friendly dishes for the rest of this chat.` : '',
+      unlisted.length ? `⚠️ The menus don't say which dishes contain ${listed(unlisted, 'or')}. I'll leave out the obvious ones, but please ask the restaurant before you order.` : '',
+    ].filter(Boolean).join(' ');
+  }
+
+  /** After "what's the address?": is this message one, or have they moved on? */
+  private answersWithAddress(message: string): boolean {
+    if (extractAddress(`deliver to ${message}`)?.where.kind === 'saved') return true;
+    const p = parse(message, dishVocabulary(this.commerce), dishNames(this.commerce), placeNames(this.commerce));
+    if (p.kind === 'order' && (p.c.dishTerms.length || p.missing.length) && !/\d/.test(message)) return false;
+    return looksLikeAddress(message)
+      || (message.length >= 5 && !message.includes('?') && (p.kind === 'question' || (p.kind === 'order' && p.ambiguous && !p.c.allergens.length && !p.c.jain)));
   }
 
   async handle(opts: { user: User; token: string; sessionId: string; message: string; emit: (e: GenieEvent) => void }): Promise<TurnMetrics> {
@@ -238,7 +276,7 @@ export class Genie {
       emit({ type: 'text', delta: text });
     };
     // The web app draws the preview as a card; it also needs the allergies added in this chat.
-    const emitPreview = (p: any) => emit({ type: 'preview', preview: { ...p, session_allergens: [...state.sessionAllergens], session_jain: state.sessionJain } });
+    const emitPreview = (p: any) => emit({ type: 'preview', preview: { ...p, session_allergens: state.sessionAllergens.filter(isTagged), session_jain: state.sessionJain, unverified_allergens: allergensOf(p, state).unlisted } });
     const finish = () => {
       // Alternatives offered this turn, with enough detail for the web app to draw dish cards.
       if (state.suggestions.length) {
@@ -309,42 +347,91 @@ export class Genie {
       }
     }
 
-    // ---- 2a. "deliver to ..." (code, whichever planner runs) ---------------------
+    // ---- 2a. Allergies, in the person's own words (code, whichever planner runs) --
+    const known = state.sessionAllergens.length;
+    const jainBefore = state.sessionJain;
+    let cannot = cannotHave(readable(message), dishVocabulary(this.commerce));
+    if (state.needsAllergy !== null) {
+      const earlier = state.needsAllergy;
+      state.needsAllergy = null;
+      const named = namedAllergens(readable(message), dishVocabulary(this.commerce));
+      if (named) { cannot = named; message = earlier; } // "peanuts": and now the dosa they asked for
+      else if (isNegative(message) || /\b(?:don'?t know|no idea|not sure|can'?t remember|skip|pata nahi)\b/i.test(message)) {
+        say("Okay. I can't check for an allergy I don't know, so please look at what each dish contains before you say yes.\n\n");
+        cannot.unnamed = false; message = earlier;
+      } else if (/\?\s*$/.test(message)) state.needsAllergy = earlier; // they asked something first
+      else if (!cannot.unnamed) say("I still don't know which allergy to check for, so nothing is left out for it yet. Tell me and I'll check every dish.\n\n");
+    }
+    if (cannot.unnamed && !user.allergens.length && !known) {
+      state.needsAllergy = message;
+      state.suggestions = [];
+      metrics.asked_clarifying_question = true;
+      say('Which allergy should I check for? For example peanuts, milk, eggs, gluten or sesame.');
+      return finish();
+    }
+    const noted = cannot.allergic.length || cannot.unnamed ? this.noteAllergies(user, state, cannot) : '';
+    if (noted) say(`${noted}\n\n`);
+
+    // ---- 2b. "at 8 pm": orders go out at once, so anyone who names a time has to hear that --
+    const time = extractTime(message) ?? extractTime(fromHindi(message));
+    if (time) {
+      const eta = waiting?.preview.eta_minutes as number | undefined;
+      const by = /^(?:by|before|till|until)\b/i.test(time.when);
+      const when = /\b(?:kal|baje|subah|shaam)\b/i.test(time.when) ? ' for later' : time.when && ` ${time.when}`;
+      const at = eta && new Date(Date.now() + eta * 60_000).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+      say(by ? `Orders go out as soon as you say yes, ${at ? `so this one would arrive around ${at}` : 'and the preview shows how long it takes'}.\n\n`
+        : `I can't schedule an order${when}: it goes to the restaurant as soon as you say yes${eta ? ` and takes about ${eta} minutes` : ''}.\n\n`);
+      message = time.rest;
+    }
+
+    // ---- 2c. "deliver to ..." (code, whichever planner runs) ----------------------
     let addressChanged = false;
-    const addr = extractAddress(message);
+    let addr = extractAddress(message);
+    if (state.needsAddress !== null && !addr && message) {
+      if (this.answersWithAddress(message)) { addr = extractAddress(`deliver to ${message}`); if (addr) addr.rest = ''; }
+      else if (isNegative(message)) addr = { where: { kind: 'saved' }, rest: '' }; // "never mind"
+    }
     if (addr) {
-      if (addr.address === 'saved') {
-        state.deliveryAddress = null;
-      } else {
-        const a = cleanAddress(addr.address);
-        if (!a) { say('That address looks too short or too long. Please send it on one line, for example "deliver to 12 MG Road, Indiranagar".'); return finish(); }
-        state.deliveryAddress = a;
-      }
-      addressChanged = true;
       message = addr.rest;
-      if (!message) {
-        const where = state.deliveryAddress ?? `your saved address (${user.address})`;
-        const cart = await call('view_cart');
-        if (cart.ok && cart.data.items.length) {
-          const pr = await call('preview_order');
-          if (pr.ok) {
-            state.pending = { preview: pr.data, stage: 'first' };
-            emitPreview(pr.data);
-            say(`📍 Got it: this order goes to **${where}**. Your saved address stays the same.${formatPreview(pr.data, state, user)}`);
-          } else say(`I couldn't update the preview: ${pr.error.message}`);
-        } else {
-          say(`📍 Got it: I'll deliver this order to **${where}**. What would you like to eat?`);
-        }
-        return finish();
+      if (addr.where.kind === 'whose') state.needsAddress = addr.where.who;
+      else {
+        const a = addr.where.kind === 'saved' ? null : cleanAddress(addr.where.address);
+        if (a === '') { say('That address looks too short or too long. Please send it on one line, for example "deliver to 12 MG Road, Indiranagar".'); return finish(); }
+        state.deliveryAddress = a;
+        state.needsAddress = null;
+        addressChanged = true;
       }
+    }
+    const askAddress = () => {
+      metrics.asked_clarifying_question = true;
+      say(state.needsAddress ? `📍 I don't have an address for ${state.needsAddress}. What is it? You can also say "my saved address".`
+        : `📍 What's the address for this order? The one I have is **${user.address}**. To change that for good, use Profile.`);
+    };
+    const goesTo = () => state.deliveryAddress ?? `your saved address (${user.address})`;
+    if (state.needsAddress !== null && isAffirmative(message) && !state.suggestions.length) { askAddress(); return finish(); }
+    if (!message) { // the whole message was about where or when
+      const cart = await call('view_cart');
+      if (state.needsAddress !== null) askAddress();
+      else if (!cart.ok || !cart.data.items.length) say(`${addressChanged ? `📍 Got it: I'll deliver this order to **${goesTo()}**. ` : ''}What would you like to eat?`);
+      else if (waiting && !addressChanged) {
+        state.pending = { preview: waiting.preview, stage: 'first' };
+        say(stillWaiting(waiting.preview));
+      } else {
+        const pr = await call('preview_order');
+        if (pr.ok) {
+          state.pending = { preview: pr.data, stage: 'first' };
+          emitPreview(pr.data);
+          say(`${addressChanged ? `📍 Got it: this order goes to **${goesTo()}**.${state.deliveryAddress ? ' Your saved address stays the same.' : ''}` : ''}${formatPreview(pr.data, state, user)}`);
+        } else say(`I couldn't update the preview: ${pr.error.message}`);
+      }
+      return finish();
     }
 
     // ---- 2. Planner turn (no place_order available) -----------------------------
-    const allergensBefore = state.sessionAllergens.length + (state.sessionJain ? 1 : 0);
     let onlyAnswered = false;
     let reply = '';
     const ctx: TurnContext = {
-      user, message, state, commerce: this.commerce,
+      user, message, state, commerce: this.commerce, noted: !!noted,
       say: (text) => { reply += text; say(text); },
       // Whatever a planner or a model asks for, placing an order is never theirs to do.
       call: async (name, args) => (name === 'place_order' ? { ok: false, error: { code: 'NOT_ALLOWED', message: 'Orders are placed by the app after the user says yes.' } } : call(name, args)),
@@ -387,31 +474,48 @@ export class Genie {
     // A question was answered and nothing changed: the preview that was waiting still stands.
     // It needs its full confirmation again, including both yeses for a large order. If the answer asks
     // something back ("Did you mean ...?"), it stops waiting: a "yes" would belong to that question.
-    if (onlyAnswered && waiting && !cartChanged && !addressChanged && !asksBack(reply)) {
+    // New allergies or a missing address stop it waiting too: the first needs a new preview, the second can't have one yet.
+    const newAllergens = state.sessionAllergens.slice(known);
+    const newJain = state.sessionJain && !jainBefore;
+    const allergensAdded = newAllergens.length > 0 || newJain;
+    if (onlyAnswered && waiting && !cartChanged && !addressChanged && !allergensAdded && state.needsAddress === null && !asksBack(reply)) {
       state.pending = { preview: waiting.preview, stage: 'first' };
-      say(`\n\nYour order from ${waiting.preview.restaurant.name} is still waiting. Reply **yes** to place it, or tell me what to change.`);
+      say(`\n\n${stillWaiting(waiting.preview)}`);
       return finish();
     }
 
     // ---- 3a. New allergies from chat: re-check what is already in the cart -------
-    const allergensAdded = state.sessionAllergens.length + (state.sessionJain ? 1 : 0) > allergensBefore;
     let needPreview = false;
     if (allergensAdded || ((cartChanged || previewedThisTurn) && (state.sessionAllergens.length || state.sessionJain))) {
       const cart = lastCart ? { ok: true as const, data: lastCart } : await call('view_cart');
       if (cart.ok && cart.data.items.length) {
         const all = [...new Set([...user.allergens, ...state.sessionAllergens])];
         const removed: string[] = [];
+        let gone: Dish | undefined;
         for (const line of cart.data.items as any[]) {
           const dish = this.commerce.dishes.get(line.dish_id);
           const v = dish ? dishViolations(dish, chatDiet(user, state), all) : [];
           if (v.length) {
             const r = await call('update_cart_item', { dish_id: line.dish_id, quantity: 0 });
-            if (r.ok) removed.push(`**${line.name}** (${v[0]!.replace(/^(allergen|diet): /, '')})`);
+            if (r.ok) { removed.push(`**${line.name}** (${v[0]!.replace(/^(allergen|diet): /, '')})`); gone ??= dish; }
           }
         }
-        if (removed.length) say(`\n\n⚠️ I removed ${removed.join(', ')} from the cart because of the allergies you mentioned.`);
-        else if (allergensAdded && !cartChanged) say(`\n\n🛡️ Everything in your cart is still safe.`);
+        if (removed.length) say(`\n\n⚠️ I removed ${removed.join(', ')} from the cart because of ${newJain ? 'what' : 'the allergies'} you mentioned.`);
+        else if (allergensAdded && !cartChanged) {
+          const checkable = newAllergens.filter(isTagged).map(allergenName);
+          if (checkable.length || newJain) say(`\n\n🛡️ ${checkable.length ? `Nothing in your cart lists ${listed(checkable, 'or')}.` : 'Everything in your cart is Jain-friendly.'}`);
+        }
         if (allergensAdded) needPreview = true; // show a fresh preview that lists the new allergies
+        // That emptied the cart: offer what is safe instead of leaving them with nothing.
+        if (gone && removed.length === cart.data.items.length && !state.suggestions.length) {
+          state.suggestions = this.commerce.safeAlternatives(user, gone, 10, state.sessionAllergens)
+            .filter((s) => !dishViolations(this.commerce.dishes.get(s.dish_id)!, chatDiet(user, state), all).length).slice(0, 3)
+            .map(({ dish_id, name, restaurant_name, price }) => ({ dish_id, name, restaurant_name, price }));
+          if (state.suggestions.length) {
+            metrics.asked_clarifying_question = true;
+            say(` These are fine instead:\n${state.suggestions.map((s, i) => `${i + 1}. **${s.name}** from ${s.restaurant_name}, ${rupee(s.price)}`).join('\n')}\nShould I add the first one?`);
+          }
+        }
       }
     }
 
@@ -426,7 +530,12 @@ export class Genie {
     // Never leave a preview waiting for "yes" while alternatives are on offer: a "yes" there
     // must pick the alternative, not place the old cart.
     if (state.suggestions.length || (metrics.asked_clarifying_question && !cartChanged)) {
-      if (addressChanged) say(`\n\n📍 Noted: this order goes to **${state.deliveryAddress ?? `your saved address (${user.address})`}**.`);
+      if (addressChanged) say(`\n\n📍 Noted: this order goes to **${goesTo()}**.`);
+      return finish();
+    }
+    if (state.needsAddress !== null && (cartChanged || previewedThisTurn || needPreview)) { // nothing to say yes to before we know where it goes
+      const cart = lastCart ?? (await call('view_cart') as any).data;
+      if (cart?.items.length) { say('\n\n'); askAddress(); }
       return finish();
     }
     if (cartChanged || previewedThisTurn || addressChanged || needPreview) {
@@ -448,6 +557,8 @@ export class Genie {
     return finish();
   }
 }
+
+const stillWaiting = (p: any) => `Your order from ${p.restaurant.name} is still waiting. Reply **yes** to place it, or tell me what to change.`;
 
 /** Does this reply end up asking something that "yes" could answer? Example phrases in quotes don't count. */
 const asksBack = (reply: string) => reply.replace(/"[^"]*"/g, '').replace(/What would you like[^?]*\?/g, '').includes('?');

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual, createHas
 import type { DB } from './db.ts';
 import { AppError } from './errors.ts';
 import { CITY_CENTERS, config, normalizeCity } from './config.ts';
-import { normalizeAllergens, normalizeDiet, type Diet } from './safety.ts';
+import { cleanAllergens, normalizeDiet, type Diet } from './safety.ts';
 
 export interface User {
   id: string;
@@ -142,15 +142,7 @@ export function validateProfile(p: ProfileInput, partial = false) {
   }
   if (p.allergens !== undefined) {
     if (!Array.isArray(p.allergens)) throw new AppError('INVALID_PROFILE', 'allergens must be an array');
-    // Known allergens are normalised ("peanuts" -> "peanut"). Unknown ones (e.g. "sesame")
-    // are kept as free text and enforced by dish-name matching, never silently dropped.
-    const norm: string[] = normalizeAllergens(p.allergens);
-    for (const a of p.allergens as unknown[]) {
-      if (typeof a !== 'string' || normalizeAllergens([a]).length) continue;
-      const free = a.trim().toLowerCase();
-      if (/^[a-z][a-z _-]{1,29}$/.test(free) && !norm.includes(free)) norm.push(free);
-    }
-    out.allergens = norm;
+    out.allergens = cleanAllergens(p.allergens);
   } else if (!partial) out.allergens = [];
   if (p.budget !== undefined || !partial) {
     const b = p.budget === undefined ? 500 : Number(p.budget);

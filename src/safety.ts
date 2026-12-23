@@ -1,6 +1,8 @@
 // Guardrails that live in code. Every cart write and every order goes through these
 // checks, whichever client is calling (Genie, Claude Desktop, Cursor, the REST API).
 
+import { fixSpelling } from './spelling.ts';
+
 /**
  * A delivery address typed for one order: plain text, one line, 5 to 200 characters.
  * It is shown back to the user and stored on the order, never interpreted.
@@ -17,6 +19,8 @@ export type Diet = (typeof DIETS)[number];
 
 export const ALLERGENS = ['dairy', 'gluten', 'soy', 'peanut', 'tree_nut', 'egg', 'shellfish'] as const;
 export type Allergen = (typeof ALLERGENS)[number];
+/** The menus tag these seven. For anything else ("sesame") only the obvious dishes can be left out, and people have to be told so. */
+export const isTagged = (a: string): a is Allergen => (ALLERGENS as readonly string[]).includes(a);
 
 export interface DishSafetyInput {
   name: string;
@@ -26,45 +30,43 @@ export interface DishSafetyInput {
 }
 
 const ALLERGEN_SYNONYMS: Record<string, Allergen> = {
-  milk: 'dairy', lactose: 'dairy', dairy: 'dairy', cheese: 'dairy', paneer: 'dairy',
-  gluten: 'gluten', wheat: 'gluten',
-  soy: 'soy', soya: 'soy', soybean: 'soy',
-  peanut: 'peanut', peanuts: 'peanut', groundnut: 'peanut', groundnuts: 'peanut', moongphali: 'peanut',
-  tree_nut: 'tree_nut', 'tree nut': 'tree_nut', 'tree nuts': 'tree_nut',
-  almond: 'tree_nut', almonds: 'tree_nut', cashew: 'tree_nut', cashews: 'tree_nut', kaju: 'tree_nut',
-  pistachio: 'tree_nut', walnut: 'tree_nut',
-  egg: 'egg', eggs: 'egg', anda: 'egg',
-  shellfish: 'shellfish', prawn: 'shellfish', prawns: 'shellfish', shrimp: 'shellfish', crab: 'shellfish',
-  lobster: 'shellfish', seafood: 'shellfish',
+  milk: 'dairy', lactose: 'dairy', dairy: 'dairy', cheese: 'dairy', paneer: 'dairy', butter: 'dairy', ghee: 'dairy',
+  curd: 'dairy', yogurt: 'dairy', yoghurt: 'dairy', cream: 'dairy', whey: 'dairy', casein: 'dairy',
+  gluten: 'gluten', wheat: 'gluten', maida: 'gluten', atta: 'gluten', barley: 'gluten', semolina: 'gluten',
+  soy: 'soy', soya: 'soy', soybean: 'soy', tofu: 'soy',
+  peanut: 'peanut', groundnut: 'peanut',
+  tree_nut: 'tree_nut', 'tree nut': 'tree_nut', almond: 'tree_nut', cashew: 'tree_nut', pistachio: 'tree_nut', pista: 'tree_nut',
+  walnut: 'tree_nut', hazelnut: 'tree_nut', pecan: 'tree_nut',
+  egg: 'egg',
+  shellfish: 'shellfish', prawn: 'shellfish', shrimp: 'shellfish', crab: 'shellfish', lobster: 'shellfish', oyster: 'shellfish',
 };
 
-export function normalizeAllergen(a: string): Allergen | null {
-  const k = a.trim().toLowerCase().replace(/-/g, '_');
-  if ((ALLERGENS as readonly string[]).includes(k)) return k as Allergen;
-  return ALLERGEN_SYNONYMS[k.replace(/_/g, ' ')] ?? ALLERGEN_SYNONYMS[k] ?? null;
-}
-
-/** Words that mean more than one tagged allergen. "Nut allergy" is treated as peanut + tree nut: the safe reading. */
-const ALLERGEN_GROUPS: Record<string, Allergen[]> = {
-  nut: ['peanut', 'tree_nut'], nuts: ['peanut', 'tree_nut'], 'all nuts': ['peanut', 'tree_nut'],
+/** Words that mean more than one thing to leave out. "Nut allergy" is peanut + tree nut: the safe reading. Fish has no tag. */
+const ALLERGEN_GROUPS: Record<string, string[]> = {
+  nut: ['peanut', 'tree_nut'], 'all nut': ['peanut', 'tree_nut'], seafood: ['shellfish', 'fish'],
 };
 
-/** Every tagged allergen a user's word stands for ([] if unknown). */
-export function expandAllergen(a: string): Allergen[] {
-  const k = a.trim().toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
-  if (ALLERGEN_GROUPS[k]) return ALLERGEN_GROUPS[k];
-  const n = normalizeAllergen(a);
-  return n ? [n] : [];
-}
+/** Every word above, longest first: what an allergen may be called in a sentence. */
+export const ALLERGEN_NAMES = [...Object.keys(ALLERGEN_SYNONYMS), ...Object.keys(ALLERGEN_GROUPS)].sort((a, b) => b.length - a.length);
 
-export function normalizeAllergens(list: unknown): Allergen[] {
-  if (!Array.isArray(list)) return [];
-  const out = new Set<Allergen>();
-  for (const a of list) {
-    if (typeof a !== 'string') continue;
-    for (const n of expandAllergen(a)) out.add(n);
+/** What a user's word stands for: "Eggs" -> egg, "nuts" -> peanut and tree_nut, "doodh" -> dairy. [] if the menus don't track it. */
+export function expandAllergen(a: string): string[] {
+  const k = fixSpelling(a.trim().toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ')).trim();
+  for (const word of [k, k.replace(/s$/, ''), k.replace(/es$/, '')]) {
+    if (ALLERGEN_GROUPS[word]) return ALLERGEN_GROUPS[word];
+    if (ALLERGEN_SYNONYMS[word]) return [ALLERGEN_SYNONYMS[word]];
   }
-  return [...out];
+  return [];
+}
+
+/** A list someone wrote: known allergens by their tag, anything else ("sesame") by its own name. Nothing is silently dropped. */
+export function cleanAllergens(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const words = list.filter((a) => typeof a === 'string').map((a) => a.trim().toLowerCase());
+  return [...new Set([
+    ...words.flatMap(expandAllergen),
+    ...words.filter((a) => !expandAllergen(a).length && /^[\p{L}\p{M}][\p{L}\p{M} _-]{1,29}$/u.test(a)),
+  ])];
 }
 
 export function normalizeDiet(d: unknown): Diet | null {
@@ -91,6 +93,25 @@ const NAME_ALLERGEN_HINTS: Record<Allergen, RegExp> = {
   soy: /\b(soy|soya|tofu)\b/i,
 };
 
+const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}\p{M}]+/u).filter(Boolean).map((w) => w.replace(/(?<=..)e?s$/, ''));
+/** Dishes that everyone knows are made of something the menus have no tag for, though their names don't say so. */
+const MADE_OF: [allergen: RegExp, dish: RegExp][] = [
+  [/^rice$/, /rice|biryani|khichdi|dosa|idli|thali/i],
+  [/^(?:lentil|dal|urad)$/, /dal|sambar|vada|dosa|idli|khichdi|thali/i],
+  [/^(?:chickpea|chana|besan)$/, /chole|vada pav/i],
+  [/^potato$/, /aloo|pav|dabeli|puri|masala dosa/i],
+  [/^tomato$/, /butter|makhani|kadai|pav bhaji|chole|sambar/i],
+  [/^(?:mutton|lamb|goat)$/, /mutton|rogan/i],
+  [/^(?:cocoa|chocolate)$/, /chocolate|brownie/i],
+  [/^(?:fruit|banana|apple|mango|orange|papaya|pineapple|kiwi|grape|\w*berr(?:y|i))$/, /fruit/i],
+  [/^cumin$/, /jeera/i],
+];
+/** For allergens without a tag: is the dish named after it ("fish" in Fish Fry), known to be made of it, or meat for "meat"? */
+function clearlyHas(dish: DishSafetyInput, a: string): boolean {
+  const words = wordsOf(a);
+  return words.every((w) => wordsOf(dish.name).includes(w)) || MADE_OF.some(([of, name]) => words.some((w) => of.test(w)) && name.test(dish.name)) || (words.join() === 'meat' && dish.veg_type === 'nonveg');
+}
+
 /** Returns human-readable violations; an empty array means the dish is safe for this user. */
 export function dishViolations(dish: DishSafetyInput, diet: Diet, allergens: readonly string[]): string[] {
   const v: string[] = [];
@@ -104,7 +125,7 @@ export function dishViolations(dish: DishSafetyInput, diet: Diet, allergens: rea
     if (dish.allergens.includes(a)) v.push(`allergen: contains ${a}`);
     else if (NAME_ALLERGEN_HINTS[a as Allergen]?.test(dish.name)) v.push(`allergen: name suggests ${a}`);
     else if (a === 'egg' && dish.veg_type === 'egg') v.push('allergen: egg dish');
-    else if (!(ALLERGENS as readonly string[]).includes(a) && dish.name.toLowerCase().includes(a)) v.push(`allergen: name mentions ${a}`);
+    else if (!isTagged(a) && clearlyHas(dish, a)) v.push(`allergen: likely contains ${a}`);
   }
   return v;
 }

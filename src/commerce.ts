@@ -10,7 +10,7 @@ import { AppError } from './errors.ts';
 import { config, normalizeCity } from './config.ts';
 import { etaMinutes, haversineKm, travelMinutes } from './geo.ts';
 import { fixSpelling } from './spelling.ts';
-import { cleanAddress, dishViolations, normalizeAllergens, sanitizeUntrustedText } from './safety.ts';
+import { cleanAddress, cleanAllergens, dishViolations, isTagged, sanitizeUntrustedText } from './safety.ts';
 
 export interface Restaurant {
   id: string; name: string; city: string; cuisine: string; description: string;
@@ -131,7 +131,17 @@ export class Commerce {
   }
 
   private effectiveAllergens(user: User, extra?: string[]): string[] {
-    return [...new Set([...user.allergens, ...normalizeAllergens(extra ?? [])])];
+    return [...new Set([...user.allergens, ...cleanAllergens(extra ?? [])])];
+  }
+
+  /**
+   * The diet and allergens something was checked for. An allergen the menus have no tag for ("sesame")
+   * is listed apart: dishes that obviously contain it are left out, but nobody can promise that the others are free of it.
+   */
+  checkedFor(user: User, extra?: string[]): { diet: string; allergens: string[]; unverified_allergens?: string[] } {
+    const all = this.effectiveAllergens(user, extra);
+    const unverified = all.filter((a) => !isTagged(a));
+    return { diet: user.diet, allergens: all.filter(isTagged), ...(unverified.length ? { unverified_allergens: unverified } : {}) };
   }
 
   violations(user: User, dish: Dish, extraAllergens?: string[]): string[] {
@@ -251,7 +261,7 @@ export class Commerce {
     });
     return {
       city: city!,
-      applied_profile: { diet: user.diet, allergens: this.effectiveAllergens(user, p.exclude_allergens) },
+      applied_profile: this.checkedFor(user, p.exclude_allergens),
       results: results.slice(0, limit).map(({ _relevance, ...r }) => r),
       total_matches: results.length,
       ...(qTokens.length && !results.some((r) => r.matched_on === 'dish' || r.matched_on === 'cuisine')
@@ -279,7 +289,7 @@ export class Commerce {
       restaurant: this.publicRestaurant(r, user),
       dishes: p.include_unsafe ? all : safe,
       hidden_unsafe_count: p.include_unsafe ? 0 : all.length - safe.length,
-      applied_profile: { diet: user.diet, allergens: this.effectiveAllergens(user, p.exclude_allergens) },
+      applied_profile: this.checkedFor(user, p.exclude_allergens),
     };
   }
 
@@ -462,6 +472,7 @@ export class Commerce {
     const limit = opts.max_total !== undefined && Number.isFinite(Number(opts.max_total)) && Number(opts.max_total) > 0
       ? Math.min(user.budget, Number(opts.max_total)) : user.budget;
     const { id, expires, high, over, required } = this.issueConfirmation(user, this.cartHash(user, cart, address), cart.total, limit, address);
+    const checked = this.checkedFor(user);
     return {
       confirmation_id: id,
       expires_at: expires,
@@ -474,14 +485,15 @@ export class Commerce {
       eta_minutes: cart.eta_minutes!,
       delivery_address: address,
       delivery_address_is_saved: address === user.address,
-      checked_for: { diet: user.diet, allergens: user.allergens },
+      checked_for: checked,
       high_value: high,
       over_budget: over,
       budget: limit,
       required_acknowledgements: required,
       instructions: 'Show this preview to the user and get an explicit "yes" before calling place_order with this confirmation_id.'
         + (high ? ` The total is above ₹${config.highValueThreshold}: ask the user to confirm the amount a second time and pass confirm_high_value=true.` : '')
-        + (over ? ` The total is above the user's ₹${limit} budget: tell them and pass confirm_over_budget=true only if they agree.` : ''),
+        + (over ? ` The total is above the user's ₹${limit} budget: tell them and pass confirm_over_budget=true only if they agree.` : '')
+        + (checked.unverified_allergens ? ` The menus don't say which dishes contain ${checked.unverified_allergens.join(' or ')}: tell the user to ask the restaurant before confirming.` : ''),
     };
   }
 

@@ -1,5 +1,8 @@
 // Common alternative spellings of the dishes on the menus, so "biriyani", "idly" and "panipuri"
-// find what people mean. Used by search, for every MCP client, and by Genie's parser.
+// find what people mean, and the Hinglish names of ingredients ("doodh", "moongfali"). Used by
+// search, for every MCP client, and by Genie's parser. Hindi script is turned into Latin letters first.
+
+import { fromHindi } from './hindi.ts';
 
 const SPELLINGS: [RegExp, string][] = [
   [/\b(?:biriyani|biriani|briyani|bryani|biryaani|byriani|beriyani|biryanis?)\b/g, 'biryani'],
@@ -32,11 +35,20 @@ const SPELLINGS: [RegExp, string][] = [
   [/\b(?:kadhai|karahi)\b/g, 'kadai'],
   [/\b(?:chilly|chili) (?=paneer\b)/g, 'chilli '],
   [/\b(?:deserts?|desert) (?=under|below|please|from)|\bdeserts?\s*$/g, 'dessert '],
+  // Ingredients, mostly heard in "... se allergy hai" and "bina ...".
+  [/\b(?:m(?:oo|u)n?g[ -]?(?:ph|f)al(?:i|y|ee)|(?:sing|sheng) ?dana)\b/g, 'peanut'],
+  [/\b(?:doodh|dudh)\b/g, 'milk'],
+  [/\b(?:andaa?|ande)\b/g, 'egg'],
+  [/\bkaju\b/g, 'cashew'], [/\bbadam\b/g, 'almond'], [/\bakhrot\b/g, 'walnut'], [/\b(?:dry ?fruits?|mewa|meva)\b/g, 'nuts'],
+  [/\bgeh(?:u|oo)n?\b/g, 'wheat'], [/\bdahi\b/g, 'curd'], [/\b(?:kekda|crabs)\b/g, 'crab'],
+  [/\b(?:pyaa?[zj]|kanda)\b/g, 'onion'], [/\bl[ae]h?sun\b/g, 'garlic'],
+  [/\b(?:al+er[gj]ik|al+ergic|al+argic)\b/g, 'allergic'], [/\b(?:al+er[gj](?:y|i|ey|ee)|al+[ae]rj[iy]|el+er[gj]y)\b/g, 'allergy'],
+  [/\b([a-z]+(?: (?:aur|ya|and|or) [a-z]+)*) ke bina\b/g, 'without $1'], [/\bbina\b/g, 'without'],
 ];
 
 /** Lower-case text in, the same text with menu spellings out. */
 export function fixSpelling(text: string): string {
-  let s = text;
+  let s = fromHindi(text);
   for (const [pattern, name] of SPELLINGS) s = s.replace(pattern, name);
   return s;
 }

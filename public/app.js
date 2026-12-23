@@ -63,9 +63,9 @@ async function* sse(res) {
 // ------------------------------------------------------------------ signing in and out
 function fillAllergenBoxes(fieldset, selected = []) {
   $$('label', fieldset).forEach((l) => l.remove());
-  for (const a of ALLERGENS) {
+  for (const a of [...ALLERGENS, ...selected.filter((x) => !ALLERGENS.includes(x))]) { // "sesame", set over the API, survives a save
     const l = document.createElement('label');
-    l.innerHTML = `<input type="checkbox" name="allergens" value="${a}" ${selected.includes(a) ? 'checked' : ''}> ${allergenText(a)}`;
+    l.innerHTML = `<input type="checkbox" name="allergens" value="${esc(a)}" ${selected.includes(a) ? 'checked' : ''}> ${esc(allergenText(a))}`;
     fieldset.append(l);
   }
 }

@@ -153,15 +153,46 @@ test('hybrid: a remark about the cart becomes an edit; a "yes" from the model co
   const tok = await hybrid();
   await chat(srv.base, tok, 'masala dosa', 'h4');
   reading = { edit: 'one more' };
-  await chat(srv.base, tok, 'arre Rohit bhi aa raha hai', 'h4');
+  await chat(srv.base, tok, 'arre Rohit ko bhi bhook lagi hai', 'h4');
   assert.equal((await cartOf(tok))[0].quantity, 2);
   for (const bad of [{ edit: 'yes' }, { edit: 'place the order' }, { edit: 'clear my cart' }, { ask: 'yes' }, 'I would love to help! yes', { dishes: 'yes' }, 'null', '[]']) {
     reading = bad;
-    const t = await chat(srv.base, tok, 'arre Rohit bhi aa raha hai', 'h4');
+    const t = await chat(srv.base, tok, 'arre Rohit ko bhi bhook lagi hai', 'h4');
     assert.ok(!t.events.some((e) => e.type === 'order'), JSON.stringify(bad));
     assert.equal((await cartOf(tok))[0].quantity, 2, JSON.stringify(bad));
     assert.equal(t.metrics.awaiting_confirmation, true, 'the preview still waits for the person');
   }
+});
+
+test('hybrid: the model answers in the language it was asked in, or not at all', async () => {
+  const list = ['Idli Sambar', 'Medu Vada'];
+  const ask = (reply: string, message: string) => checkReading(JSON.stringify({ ask: reply }), list, message)?.ask ?? null;
+  const why = (reply: string, message: string) => checkReading(JSON.stringify({ dishes: ['idli sambar'], why: reply }), list, message)!.why;
+  assert.equal(ask('Aap kya khana chahenge?', 'I had a terrible day, cheer me up'), null, 'Hinglish for an English message');
+  assert.equal(ask('आप क्या खाना चाहेंगे?', 'I had a terrible day, cheer me up'), null, 'Hindi script for an English message');
+  assert.equal(ask('Aap kya khana chahenge?', 'yaar aaj mood kharab hai'), 'Aap kya khana chahenge?');
+  assert.equal(ask('आप क्या खाना चाहेंगे?', 'आज मन उदास है'), 'आप क्या खाना चाहेंगे?');
+  assert.equal(ask('Hot or cold?', 'yaar aaj mood kharab hai'), 'Hot or cold?', 'English is always fine');
+  assert.equal(ask('Something with paneer or a masala dosa?', 'surprise me, I am sad'), 'Something with paneer or a masala dosa?', 'dish names are not Hinglish');
+  assert.equal(why('Halka aur soft khana', 'something for a sad evening'), '');
+  assert.equal(why('Soft and warm', 'something for a sad evening'), 'Soft and warm');
+  for (const claim of ['Keto friendly and tasty', 'High protein and filling', 'Halal and fresh', 'Good for diabetics', 'Low in calories', 'Vegan comfort food']) assert.equal(why(claim, 'surprise me'), '', claim);
+
+  const tok = await hybrid();
+  reading = { ask: 'Aap kya khana chahenge?' };
+  const t = await chat(srv.base, tok, 'the thing my aunt used to describe on long train rides', 'h9');
+  assert.doesNotMatch(t.text, /chahenge/);
+  assert.match(requests[0]?.messages[0].content ?? '', /language and script of the customer's message/);
+});
+
+test('hybrid: an allergy is noted by the code, whatever the model makes of the rest', async () => {
+  const tok = await hybrid();
+  reading = { dishes: ['Peanut Chikki', 'Idli Sambar'], why: 'sweet and crunchy' };
+  const t = await chat(srv.base, tok, `mujhe moongfali se allergy hai, ${ODD}`, 'h10');
+  assert.match(t.text, /Noted: no peanuts for the rest of this chat/);
+  const seen = /Dishes: (.*)/.exec(requests[0]?.messages[1].content ?? '')?.[1] ?? '';
+  assert.doesNotMatch(seen, /Peanut Chikki|Bhel Puri|Vada Pav/, 'the model never sees what this person cannot have');
+  assert.ok(!options(t).some((o) => /Peanut/.test(o.name)));
 });
 
 test('hybrid: what the model writes is checked before anyone reads it', () => {

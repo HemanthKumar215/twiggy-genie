@@ -43,7 +43,8 @@ export function confirmRow(total, onReply) {
  * counting down. Once it is used, replaced, expired or the cart changes, the card says so.
  */
 export function previewCard(p, { onReply, onAddress }) {
-  const allergens = [...new Set([...(p.checked_for?.allergens || []), ...(p.session_allergens || [])])];
+  const unlisted = p.unverified_allergens || p.checked_for?.unverified_allergens || [];
+  const allergens = [...new Set([...(p.checked_for?.allergens || []), ...(p.session_allergens || [])])].filter((a) => !unlisted.includes(a));
   const diet = p.session_jain ? 'jain' : p.checked_for?.diet;
   const el = document.createElement('section');
   el.className = 'pv';
@@ -55,7 +56,7 @@ export function previewCard(p, { onReply, onAddress }) {
     <div class="pv-info">
       <div>${icon('clock')}<span>About <b>${p.eta_minutes} min</b></span></div>
       <div>${icon('pin')}<span>Deliver to <b>${esc(p.delivery_address)}</b>${p.delivery_address_is_saved === false ? ' (this order only)' : ''}</span></div>
-      <div>${icon('shield')}<span>Checked for <b>${esc((DIET_TEXT[diet] || diet || 'your profile').toLowerCase().replace('jain', 'Jain'))}</b>${allergens.length ? `, no ${esc(allergenList(allergens))}` : ''}</span></div>
+      <div>${icon('shield')}<span>Checked for <b>${esc((DIET_TEXT[diet] || diet || 'your profile').toLowerCase().replace('jain', 'Jain'))}</b>${allergens.length ? `, no ${esc(allergenList(allergens))}` : ''}${unlisted.length ? `. The menus don't list ${esc(unlisted.join(' or '))}: please ask the restaurant` : ''}</span></div>
     </div>
     ${p.high_value || p.over_budget ? `<div class="pv-warn">${[p.high_value ? 'Above ₹2,000' : '', p.over_budget ? `${p.high_value ? 'above' : 'Above'} your ${rupee(p.budget)} budget` : ''].filter(Boolean).join(' and ')}: Genie will ask you to confirm twice.</div>` : ''}
     <div class="pv-foot">

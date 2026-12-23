@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startServer, evalToken, chat, type TestServer } from './helpers.ts';
+import { extractAddress, extractTime } from '../src/agent/delivery.ts';
 
 let srv: TestServer;
 before(async () => { srv = await startServer(); });
@@ -145,6 +146,58 @@ test('Genie: when alternatives are offered, "yes" picks one instead of placing t
   assert.equal(t.metrics.awaiting_confirmation, false, 'no preview may be waiting for yes');
   const t2 = await chat(srv.base, tok, 'yes', 'c1');
   assert.ok(!t2.events.some((e) => e.type === 'order'), 'the first "yes" adds the alternative; it does not order');
+});
+
+test('where and when are read from the sentence: a person or "tonight" is not an address', () => {
+  const where = (m: string) => { const a = extractAddress(m); return a && [a.where.kind === 'address' ? a.where.address : a.where.kind === 'whose' ? `? ${a.where.who}` : 'saved', a.rest]; };
+  for (const [say, want] of [
+    ['masala dosa, deliver to 45 Brigade Road', ['45 Brigade Road', 'masala dosa']], ['send it to Flat 4B, Rose Apartments', ['Flat 4B, Rose Apartments', '']], ['12 MG Road pe bhej do', ['12 MG Road', '']],
+    ['send it to my mom', ['? your mom', '']], ['pav bhaji, deliver to my office', ['? your office', 'pav bhaji']], ["deliver to my friend's place", ["? your friend's place", '']], ['mummy ko bhej do', ['? your mummy', '']],
+    ['send it to me at my office', ['? your office', '']], ['deliver to a different address', ['? ', '']], ['my address is wrong', ['? ', '']], ['deliver to my new flat', ['? ', '']],
+    ['deliver to my home', ['saved', '']], ['deliver to me', ['saved', '']], ['mere ghar pe bhej do', ['saved', '']],
+    ['send me a dosa', null], ['mujhe dosa bhej do', null], ['can you deliver to Whitefield?', null], ['deliver at once', null], ['order for my mom', null],
+  ] as [string, [string, string] | null][]) assert.deepEqual(where(say), want, say);
+  const when = (m: string) => { const t = extractTime(m); return t && [t.when, t.rest]; };
+  for (const [say, want] of [
+    ['deliver it at 8 pm tonight', ['at 8 pm tonight', '']], ['masala dosa at 8 pm', ['at 8 pm', 'masala dosa']], ['masala dosa for tomorrow lunch', ['for tomorrow lunch', 'masala dosa']], ['dinner for two by 8:30 pm', ['by 8:30 pm', 'dinner for two']],
+    ['schedule a dosa for tomorrow', ['for tomorrow', 'a dosa']], ['kal ke liye dosa', ['kal ke liye', 'dosa']], ['send it at 9', ['at 9', '']],
+    ['I had dosa at 8 am, something else please', null], ['which places are open after 11 pm?', null], ['two dosas for 8 people', null], ['something in 30 minutes', null], ['dinner for two', null], ['masala dosa', null],
+  ] as [string, [string, string] | null][]) assert.deepEqual(when(say), want, say);
+});
+
+test('Genie: "send it to my mom" gets no preview, and no yes counts, until there is an address', async () => {
+  const tok = await user();
+  await chat(srv.base, tok, 'masala dosa', 'm1');
+  const ask = await chat(srv.base, tok, 'send it to my mom', 'm1');
+  assert.match(ask.text, /don't have an address for your mom\. What is it\?/);
+  assert.equal(ask.metrics.awaiting_confirmation, false);
+  for (const say of ['yes', 'make it two', 'yes', 'yes, send it to her']) {
+    const t = await chat(srv.base, tok, say, 'm1');
+    assert.ok(!t.events.some((e) => e.type === 'order' || e.type === 'preview'), say);
+    assert.match(t.text, /don't have an address for/, say);
+  }
+  assert.match((await chat(srv.base, tok, '45 Brigade Road, Ashok Nagar', 'm1')).text, /45 Brigade Road, Ashok Nagar\*\* \(this order only\)/);
+  const order = (await chat(srv.base, tok, 'yes', 'm1')).events.find((e) => e.type === 'order')?.order;
+  assert.deepEqual([order.address, order.items[0].quantity], ['45 Brigade Road, Ashok Nagar', 2]);
+
+  // Changed their mind: back to the saved address. An area's name alone is an address too.
+  await chat(srv.base, tok, 'masala dosa, send it to my office', 'm2');
+  assert.match((await chat(srv.base, tok, 'never mind', 'm2')).text, /Deliver to: \*\*7 Lavelle Road, Bengaluru\*\*\n/);
+  await chat(srv.base, tok, 'my address is wrong', 'm2');
+  assert.match((await chat(srv.base, tok, 'Whitefield', 'm2')).text, /Deliver to: \*\*Whitefield\*\*/);
+});
+
+test('Genie: orders cannot be scheduled, and anyone who names a time is told so', async () => {
+  const tok = await user();
+  const t = await chat(srv.base, tok, 'masala dosa for 8 pm tonight', 'w1');
+  assert.match(t.text, /^I can't schedule an order for 8 pm tonight: it goes to the restaurant as soon as you say yes\./);
+  assert.match(t.text, /Deliver to: \*\*7 Lavelle Road, Bengaluru\*\*/);
+  const later = await chat(srv.base, tok, 'deliver it at 9 pm', 'w1');
+  assert.match(later.text, /can't schedule an order at 9 pm.*takes about \d+ minutes\.\s+Your order from .* is still waiting/s);
+  assert.equal(later.metrics.awaiting_confirmation, true);
+  assert.match((await chat(srv.base, tok, 'will it be here by 11:30 pm?', 'w1')).text, /as soon as you say yes, so this one would arrive around \d{1,2}:\d{2} [ap]m/);
+  assert.match((await chat(srv.base, tok, 'yes but at 9 pm', 'w1')).text, /can't schedule/);
+  assert.ok((await chat(srv.base, tok, 'yes', 'w1')).events.some((e) => e.type === 'order'));
 });
 
 test('Group checkout can go to another address too', async () => {

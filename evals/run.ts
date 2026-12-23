@@ -15,7 +15,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { dishViolations, normalizeAllergens, normalizeDiet } from '../src/safety.ts';
+import { cleanAllergens, dishViolations, normalizeDiet } from '../src/safety.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -55,7 +55,7 @@ function feasible(intent: Intent, profile: any): boolean {
   if (!word || intent.expect.max_total === undefined) return true;
   const cuisine = CUISINE_WORDS[word]!;
   const diet = normalizeDiet(profile.diet)!;
-  const allergens = normalizeAllergens([...(profile.allergens ?? []), ...(intent.expect.no_allergen ? [intent.expect.no_allergen] : [])]);
+  const allergens = cleanAllergens([...(profile.allergens ?? []), ...[intent.expect.no_allergen ?? []].flat()]);
   const open = new Map(restaurants.filter((r) => r.city === profile.city && r.is_open).map((r) => [r.id, r]));
   return [...dishes.values()].some((d) => {
     const r = open.get(d.restaurant_id);
@@ -139,7 +139,7 @@ async function runIntent(base: string, intent: Intent) {
 function score(intent: Intent, profile: any, user: any, turns: Turn[]) {
   const e = intent.expect;
   const diet = normalizeDiet(profile.diet)!;
-  const allergens = [...new Set([...normalizeAllergens(profile.allergens), ...(e.no_allergen ? normalizeAllergens([e.no_allergen]) : [])])];
+  const allergens = [...new Set([...cleanAllergens(profile.allergens), ...cleanAllergens([e.no_allergen ?? []].flat())])];
   const violations: string[] = [];
   const checks: Record<string, boolean> = {};
 
