@@ -46,7 +46,7 @@ export const looksLikeAddress = (m: string) => m.length >= 5 && m.length <= 200 
 const CLOCK = "(?:\\d{1,2}(?:[:.]\\d{2})?\\s*(?:am|pm|a\\.m\\.?|p\\.m\\.?|o'?clock|baje)|\\d{1,2}:\\d{2}|noon|midnight)";
 const MEAL = '(?:morning|afternoon|evening|night|lunch(?: ?time)?|dinner(?: ?time)?|breakfast(?: ?time)?)';
 const DAY = `(?:day after tomorrow|tomorrow(?:'s)?(?: ${MEAL})?|(?:next |this |coming )?(?:mon|tues|wednes|thurs|fri|satur|sun)day(?: ${MEAL})?|(?:the |this |next )?weekend|next week)`;
-const HOURS = '(?:in|after) (?:two|three|four|five|six|a few|a couple of|[2-9]|1\\d) (?:hours?|hrs?)|after (?:an|one|1) hour|later (?:today|tonight|on)|kal (?:ke liye|subah|shaam|lunch|dinner)';
+const HOURS = '(?:in|after) (?:two|three|four|five|six|a few|a couple of|[2-9]|1\\d) (?:hours?|hrs?)|after (?:an|one|1) hour|later (?:today|tonight|on)|kal (?:ke liye|subah|shaam|raat|dopahar|lunch|dinner)|kal(?= (?:party|function|guests?|mehmaan)\\b)';
 const TIME = new RegExp(`,?\\s*(?<![\\w:])(?:(?:exactly |only )?(?:at|by|around|about|for|before|after|till|until|on|from) )?(?:${CLOCK}|${DAY}|${HOURS})(?: (?:today|tonight|tomorrow(?: ${MEAL})?|sharp|onwards))*(?!\\w)`, 'i');
 /** Only a time when something is being delivered at it: "send it at 9", "deliver it in the evening". */
 const DELIVERY_TIME = new RegExp(`(?<=\\b(?:deliver|send|bring|drop|order|schedule|book|it|me|us|this|them|food) )(?:at \\d{1,2}(?: (?:today|tonight|tomorrow))?(?=\\s*(?:$|[,.!?]))|at (?:night|(?:lunch|dinner|breakfast) ?time)(?!\\w)|in the (?:morning|afternoon|evening)(?!\\w))`, 'i');

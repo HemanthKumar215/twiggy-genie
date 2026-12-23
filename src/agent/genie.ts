@@ -97,7 +97,7 @@ export class Genie {
     let s = this.sessions.get(k);
     if (!s && this.sessions.size >= 5000) this.pruneSessions();
     if (!s || Date.now() - s.updatedAt > SESSION_IDLE_MS) {
-      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, lastSearch: null, restaurants: [], avoid: [], asked: null, needsAllergy: null, needsAddress: null, flaggedTold: [], deliveryAddress: null, updatedAt: Date.now() };
+      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, lastSearch: null, restaurants: [], avoid: [], asked: null, before: null, needsAllergy: null, needsAddress: null, flaggedTold: [], deliveryAddress: null, updatedAt: Date.now() };
       this.sessions.set(k, s);
     }
     s.updatedAt = Date.now();
@@ -454,10 +454,10 @@ export class Genie {
     } else {
       metrics.model_skipped = config.planner === 'llm';
       if (config.planner === 'hybrid') {
-        ctx.read = async (dishes, cart) => {
+        ctx.read = async (dishes, cart, before) => {
           if (this.llm.paused) { metrics.model_skipped = true; return null; }
           try {
-            const r = await this.llm.read(message, dishes, cart, ctx.usage);
+            const r = await this.llm.read(message, dishes, cart, ctx.usage, before);
             metrics.planner = 'hybrid';
             emit({ type: 'note', text: r ? `AI model read this as: ${r.dishes.join(', ') || r.edit || 'not clear yet, ask back'}` : 'AI model couldn\'t place this either' });
             return r;

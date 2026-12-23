@@ -4,9 +4,11 @@
 
 import type { Commerce, Dish } from '../commerce.ts';
 import { dishViolations, isTagged, type Diet } from '../safety.ts';
+import { cannotHave } from './allergies.ts';
+import { readAmounts } from './amounts.ts';
 import { fixedAnswer } from './answers.ts';
 import { CHAINS, isAffirmative, isUnlistedFood, noConstraints, parse, parseNumber, readable, splitRefusals, type DishRequest, type MissingFood, type OrderConstraints, type Parsed, type Topic } from './nlu.ts';
-import type { Reading, Suggestion, TurnContext } from './types.ts';
+import type { Before, Reading, Suggestion, TurnContext } from './types.ts';
 
 const rupee = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 const stem = (w: string) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
@@ -77,8 +79,23 @@ const MOODS: { says: RegExp; want: string; dishes: string[]; mild?: boolean }[] 
 const EVERYDAY = new Set(('the and for with but not you your can could would will may please get give have had has want wants need needs like some something anything food eat eating meal dish order find show make made '
   + 'what which who how that this these those there here now today tonight later soon good nice best great popular tasty yummy delicious very really just only also too all any one our out off are was were its '
   + 'recommend suggest surprise choose pick decide whatever options ideas idea suggestions choices me us we i a an in on at to of is it be do so or if my mood feel feeling hungry kuch chahiye khana khane mujhe hai lunch dinner breakfast snack snacks supper nashta '
-  + 'under below less than budget rupees minutes mins min within fast quick quickly asap cheap light mild spicy hot veg vegetarian vegan jain genie hey hello thanks').split(' '));
-const unknownWords = (msg: string) => (readable(msg).match(/[\p{L}\p{M}']{2,}/gu) ?? []).filter((w) => !EVERYDAY.has(w)).length;
+  + 'under below less than budget rupees minutes mins min within fast quick quickly asap cheap light mild spicy hot veg vegetarian vegan jain genie hey hello thanks hmm oh ok okay brunch').split(' '));
+const unknownWords = (msg: string) => (readAmounts(readable(msg)).rest.match(/[\p{L}\p{M}']{2,}/gu) ?? []).filter((w) => !EVERYDAY.has(w));
+/** Words the rules act on, and the ones around them. In a request that is clear already, these don't call for a second opinion. */
+const UNDERSTOOD = new Set(('what\'s who\'s where\'s how\'s thing things am i\'m i\'d i\'ve i\'ll we\'re we\'ve we\'ll it\'s that\'s let\'s don\'t doesn\'t can\'t won\'t isn\'t shouldn\'t must should might shall may going go be been being got getting let know think say said tell try trying take takes taking come comes keep help look looking search open available possible able '
+  + 'order ordering ordered place placing send sending bring deliver delivers delivered delivery arrive arrives arriving reach reaches fetch buy serve served preferably prefer maybe perhaps actually honestly basically also only both either '
+  + 'no not without nothing none nor never avoid except free intolerant allergic allergy allergies allergen allergens sensitive meat eggless plant based diet dairy lactose onion garlic non '
+  + 'he she they them their he\'s she\'s my his her our us person people someone somebody everyone everybody friend friends family wife husband partner girlfriend boyfriend mom mum mummy mother dad papa father parents kid kids child children son daughter brother sister boss team colleagues guests roommate roommates office home house place desk work alone myself group '
+  + 'day morning afternoon evening night midnight noon late early hour hours half time moment next while when after before break rush hurry urgent soon sooner weekend tonight\'s today\'s near nearby around here area city '
+  + 'money spend spending cost costs costing price priced prices pocket limit limited maximum minimum max most more less least than under over total bill low lower high cheaper cheapest affordable economical expensive economy rupee range '
+  + 'rated rating ratings star stars top highly recommended favourite favorite famous healthy fresh proper decent complete full simple different new filling big small large regular portion bite bites plate side main course quickest fastest every any '
+  + 'spice spices spicier spiciest chilli extra super little bit too much medium fiery level '
+  + 'ka ke ki ko se mein me par pe aur ya bhi hi toh to na ji haan nahi bhai yaar arre bhejo bhej do dena de dedo lao la mangao karo kar khilao khila khaana khane lagi lag rahi raha bhook andar tak kam zyada thoda thodi sa si wala wali sasta accha acha badhiya jaldi abhi aaj raat subah shaam dopahar log logon liye aisa aisi jo wo woh jaye jaaye milega milegi mirchi bachon eats grub lunchtime dinnertime broke teekha chatpata masaledar halka phulka mann man mood hum hume mera meri mere ek bina khaya').split(' '));
+/** What is left of a clear request that the rules made nothing of: "something a hobbit would have for lunch". */
+const leftOver = (ctx: TurnContext) => {
+  const { words } = cannotHave(readable(ctx.message), dishVocabulary(ctx.commerce));
+  return unknownWords(ctx.message).filter((w) => !UNDERSTOOD.has(w) && !words.has(stem(w)));
+};
 
 /** "do you have pancakes?", "get me a croissant please": one thing, asked for by name. */
 const ASKS_FOR = new RegExp("(?:\\b(?:do (?:you|they|we) (?:have|serve|sell|do|make)|have you got|(?:is|are) there)|^\\W*(?:(?:hi|hey|hello|genie|ok|okay|so|and|please|can|could|may|you|i|we|i'?d|i'?m|just|really|would)\\W+)*(?:want|need|like|fancy|craving|have|get|give|bring|send|order)(?: me| us)?(?: to (?:have|eat|order|get|try))?)"
@@ -100,6 +117,10 @@ function ordinal(msg: string, n: number): number | null {
 
 /** A choice and nothing else: "the first one", "I'll take the other one please". */
 const PICKS_ONE = /^\W*(?:(?:i'?ll (?:take|have)|give me|add|pick|choose|go with|ok|okay|sure|yes)\W+)*(?:the )?(?:first|1st|second|2nd|third|3rd|last|other)(?: one)?(?: please)?\W*$/i;
+
+const LAUGHS = /^\W*(?:(?:(?:ha|he)+h?|lol|rofl|xd)\W*)+$/i;
+/** The answer of someone who can't say what they feel like. */
+const NO_IDEA = /\b(?:don'?t know|dunno|no idea|not (?:really )?sure|can'?t (?:decide|say)|pata nahi|no clue)\b/i;
 
 type OrderRequest = Extract<Parsed, { kind: 'order' }>;
 
@@ -189,15 +210,24 @@ function explainViolation(reason: string, diet: Diet): string {
   return `doesn't fit your ${diet === 'nonveg' ? '' : (label[diet] ?? diet) + ' '}diet`;
 }
 
+/** "under 300", "in 20 minutes" */
+const limits = (c: OrderConstraints) => c.maxTotal !== null || c.maxEta !== null;
+/** "veg, under 250", "cheap and quick": no food in it, but enough to suggest some. */
+const enough = (c: OrderConstraints) => [c.maxTotal !== null || c.wantsCheap, c.maxEta !== null || c.wantsFast, c.vegOnly || c.jain || c.nonVeg, c.maxSpice !== null].filter(Boolean).length >= 2;
+/** "Something less spicy" when there is nothing yet to compare it with. */
+const asWish = (p: Extract<Parsed, { kind: 'swap' }>): OrderRequest => ({ kind: 'order', add: false, c: { ...p.orElse!, wantsCheap: p.cheaper, cheapest: p.cheaper, wantsFast: p.faster }, ambiguous: false, items: [], missing: [], offerOnly: false, either: false });
 const ruledOut = (c: OrderConstraints) => listed([...c.avoid.map((a) => a.name), ...c.avoidCuisines.map(cuisineName)], 'or');
 
 function describeConstraints(c: OrderConstraints, qty: number): string {
   const bits: string[] = [];
   if (c.maxTotal) bits.push(`under ${rupee(c.maxTotal)}${qty > 1 ? ` for ${qty}` : ''}`);
   if (c.maxEta) bits.push(`arriving within ${c.maxEta} min`);
+  if (c.nonVeg) bits.push('non-veg');
   if (c.minSpice) bits.push('spicy');
   if (c.maxSpice !== null && c.maxSpice <= 2) bits.push(c.light ? 'light' : 'mild');
-  if (c.avoid.length || c.avoidCuisines.length) bits.push(`no ${ruledOut(c)}`);
+  // Only what the menus list can be promised: they say nothing about sesame.
+  const without = [...c.allergens.filter(isTagged).map(allergenName), ...(c.avoid.length || c.avoidCuisines.length ? [ruledOut(c)] : [])];
+  if (without.length) bits.push(`no ${listed(without, 'or')}`);
   return bits.join(', ');
 }
 
@@ -218,7 +248,10 @@ export class RulesPlanner {
       const offered = ctx.state.suggestions;
       const picked = this.pickSuggestion(ctx.message, offered);
       ctx.state.suggestions = [];
-      if (picked) return this.addSuggestion(ctx, picked.dish, picked.quantity);
+      // "Add pani puri too" keeps what is in the cart, so a dish from another restaurant can't be the answer.
+      const cart = ctx.commerce.viewCart(ctx.user);
+      const joins = picked && cart.items.length && /\b(?:too|also|as well|bhi)\b/i.test(ctx.message) && ctx.commerce.dishes.get(picked.dish.dish_id)?.restaurant_id !== cart.restaurant?.id;
+      if (picked && !joins) return this.addSuggestion(ctx, picked.dish, picked.quantity);
       if (p.kind === 'order' && p.ambiguous && (ctx.noted || p.c.allergens.length || p.c.jain) && this.stillSafe(ctx, p.c, offered)) return;
       if (p.kind === 'no' || /\b(none|neither)\b/i.test(ctx.message)) { ctx.clarify(); ctx.say('Okay, none of those. What would you like instead?'); return; }
     }
@@ -247,13 +280,23 @@ export class RulesPlanner {
     }
 
     // "Two of us, under 500" got "what are you in the mood for?": the answer still means two, under 500.
-    const asked = ctx.state.asked;
-    ctx.state.asked = null;
-    if (p.kind === 'order' && asked && !p.ambiguous) {
+    // One question is enough: "under 300" and "anything" are answers too, and after "no idea" we show a few dishes.
+    const { asked, before } = ctx.state;
+    ctx.state.asked = ctx.state.before = null;
+    if (asked && (p.kind === 'yes' || (p.kind === 'question' && NO_IDEA.test(ctx.message)))) p = { kind: 'order', add: false, c: { ...NEW_REQUEST }, ambiguous: false, items: [], missing: [], offerOnly: true, either: false };
+    const vague = !!asked && p.kind === 'order' && p.ambiguous; // "hearty", after our question: one word is worth a look then
+    if (p.kind === 'order' && asked && !PICKS_ONE.test(ctx.message)) {
+      if (p.ambiguous) {
+        const { c } = p;
+        p = { ...p, ambiguous: false, offerOnly: !/^\W*(?:just |ok(?:ay)? )?any(?:thing|one)?\W*$/i.test(ctx.message) && c.maxTotal === null && c.maxEta === null && c.maxSpice === null && c.quantity === null && !c.vegOnly && !c.jain, c: { ...c, recommend: true } };
+      }
       const now = p.c;
       p.c = { ...now, quantity: now.quantity ?? asked.quantity, maxTotal: now.maxTotal ?? asked.maxTotal, maxEta: now.maxEta ?? asked.maxEta, minSpice: now.maxSpice === null ? now.minSpice ?? asked.minSpice : null, maxSpice: now.minSpice === null ? now.maxSpice ?? asked.maxSpice : null, vegOnly: now.vegOnly || asked.vegOnly };
       if (p.items.length === 1) p.items[0]!.quantity ??= asked.quantity;
     }
+
+    const filled = ctx.commerce.viewCart(ctx.user).items.length > 0;
+    if (p.kind === 'swap' && !p.target && p.orElse && !p.faster && !filled) p = asWish(p);
 
     // "My stomach is upset", "something crunchy": no dish named, but a clear idea of which ones suit.
     const open = p.kind === 'question' || (p.kind === 'order' && !p.c.dishTerms.length && !p.c.cuisine && !p.c.restaurantText && !p.missing.length);
@@ -273,11 +316,13 @@ export class RulesPlanner {
       const others = dropDesserts(ctx, wish, await this.findCandidates(ctx, { ...wish, recommend: true }, effectiveDiet(ctx, wish), wish.quantity ?? 1, null));
       if (others.length) return this.offer(ctx, `I couldn't find anything ${mood.want} that fits you. These do fit:`, others, wish.quantity ?? 1);
     }
-    const unheardOf = open ? this.unheardOf(ctx) : null;
+    const unheardOf = open && !c.nonVeg ? this.unheardOf(ctx) : null;
     const wish: Parsed = unheardOf ? { kind: 'order', add: false, c, ambiguous: false, items: [], missing: [{ name: unheardOf, near: '', like: [] }], offerOnly: true, either: false } : p;
-    if (ctx.read && this.unplaced(ctx, wish)) {
+    if (ctx.read && this.unplaced(ctx, wish, vague, before)) {
       const cart = await ctx.call('view_cart');
-      const reading = await ctx.read(this.safeDishes(ctx, c), cart.ok ? cart.data.items.map((i: any) => `${i.quantity} × ${i.name}`) : []);
+      const reading = await ctx.read(this.safeDishes(ctx, c), cart.ok ? cart.data.items.map((i: any) => `${i.quantity} × ${i.name}`) : [], before);
+      // It may ask something back only where the rules would have to ask as well, and never twice: a clear order doesn't wait for a model.
+      if (reading && (asked || (wish.kind === 'order' && !wish.ambiguous && !c.restaurantText))) reading.ask = null;
       if (wish.kind === 'order' && wish.missing.length) wish.missing[0]!.like = reading?.dishes ?? wish.missing[0]!.like; // no menu has it: say so, then what comes closest
       else if (reading && await this.follow(ctx, c, reading)) return;
     }
@@ -305,26 +350,28 @@ export class RulesPlanner {
   }
 
   /** Messages with nothing in them the rules know. Only these are worth asking a model about. */
-  private unplaced(ctx: TurnContext, p: Parsed): boolean {
-    if (!unknownWords(ctx.message)) return false; // "something nice" tells a model nothing either
+  private unplaced(ctx: TurnContext, p: Parsed, vague: boolean, before: Before | null): boolean {
+    if (before && PICKS_ONE.test(ctx.message)) return true; // "the second one": of the two things the model named
+    const unknown = unknownWords(ctx.message).length;
+    if (!unknown || LAUGHS.test(ctx.message)) return false; // "something nice" tells a model nothing either
     if (p.kind === 'question') return true;
     if (p.kind !== 'order') return false;
     const { c } = p;
     // "pizza" has a nearest dish here already; "that white steamed cake with the lentil soup" is a description.
-    if (p.missing.length) return !p.items.length && p.missing.some((m) => m.near !== null) && (p.missing[0]!.near === '' || unknownWords(ctx.message) - p.missing.length >= 2);
-    if (p.ambiguous) return !c.allergens.length && !c.jain && !PICKS_ONE.test(ctx.message);
+    if (p.missing.length) return !p.items.length && p.missing.some((m) => m.near !== null) && (p.missing[0]!.near === '' || unknown - p.missing.length >= 2);
+    if (p.ambiguous) return !c.allergens.length && !c.jain && !PICKS_ONE.test(ctx.message) && !(ctx.commerce.viewCart(ctx.user).items.length ? limits(c) : enough(c));
     if (c.restaurantText) {
       const r = this.resolveRestaurant(ctx, c.restaurantText);
       return !r.match && !r.elsewhere && !r.suggestions.length;
     }
-    return !c.dishTerms.length && !c.cuisine && !c.avoid.length && unknownWords(ctx.message) >= 2;
+    return !c.dishTerms.length && !c.cuisine && !c.avoid.length && leftOver(ctx).length >= (vague ? 1 : 2);
   }
 
   /** Acts on what the model made of the message. It can point at dishes and edits; searching, checking and adding stay here. */
   private async follow(ctx: TurnContext, c: OrderConstraints, r: Reading): Promise<boolean> {
     this.remember(ctx, c);
     if (r.dishes.length) return this.suggest(ctx, c, r.dishes, `${r.why ? `${r.why}. ` : ''}These fit you:`);
-    if (r.edit) {
+    if (r.edit && (ctx.commerce.viewCart(ctx.user).items.length || /^(?:show restaurants|track my order)$/.test(r.edit))) {
       const p = parse(r.edit, dishVocabulary(ctx.commerce), dishNames(ctx.commerce));
       if (!['set_qty', 'swap', 'remove', 'show_cart', 'restaurants', 'track', 'about'].includes(p.kind)) return false;
       await this.act({ ...ctx, message: r.edit }, p);
@@ -332,6 +379,7 @@ export class RulesPlanner {
     }
     if (!r.ask) return false;
     ctx.state.asked = c;
+    ctx.state.before = { said: ctx.message, asked: r.ask };
     ctx.clarify();
     ctx.say(r.ask);
     return true;
@@ -355,7 +403,7 @@ export class RulesPlanner {
     for (const d of ctx.commerce.dishes.values()) {
       const r = ctx.commerce.restaurants.get(d.restaurant_id)!;
       if (restaurantId && r.id !== restaurantId) continue;
-      if (r.city === ctx.user.city && r.is_open && d.price <= most && d.spice_level >= (c.minSpice ?? 0) && d.spice_level <= (c.maxSpice ?? 5)
+      if (r.city === ctx.user.city && r.is_open && (!c.nonVeg || d.veg_type === 'nonveg') && d.price <= most && d.spice_level >= (c.minSpice ?? 0) && d.spice_level <= (c.maxSpice ?? 5)
         && !dishViolations(d, diet, allergens).length) out.add(baseName(d.name));
     }
     return [...out];
@@ -410,7 +458,7 @@ export class RulesPlanner {
       case 'profile': return this.profile(ctx);
       case 'menu': return this.menu(ctx, null, p.restaurantText);
       case 'restaurants': return p.c.avoidPlace && await this.elsewhere(ctx, p.c.avoidPlace) ? undefined : this.restaurants(ctx, p.c);
-      case 'about': return this.about(ctx, p.topic, p.terms, p.allergens);
+      case 'about': return p.list ? this.whichContain(ctx, p.allergens) : this.about(ctx, p.topic, p.terms, p.allergens);
       case 'track': return this.track(ctx);
       case 'cancel_order': return this.cancel(ctx);
       case 'usual': return this.usual(ctx);
@@ -473,11 +521,14 @@ export class RulesPlanner {
 
   // ---------------------------------------------------------------- order
   private async order(ctx: TurnContext, p: OrderRequest): Promise<void> {
-    const { add, ambiguous, offerOnly, missing } = p;
+    const { add, missing } = p;
+    const noMeat = p.c.nonVeg && effectiveDiet(ctx, p.c) !== 'nonveg';
+    const suggests = p.ambiguous && enough(p.c) && !ctx.commerce.viewCart(ctx.user).items.length;
+    const ambiguous = p.ambiguous && !suggests, offerOnly = p.offerOnly || suggests || noMeat;
     // With "masala dosa and palak paneer", only the dosa is on a menu: look for that.
-    const c: OrderConstraints = missing.length && p.items.length === 1 ? { ...p.c, dishTerms: p.items[0]!.terms, quantity: p.items[0]!.quantity } : p.c;
+    const c: OrderConstraints = missing.length && p.items.length === 1 ? { ...p.c, dishTerms: p.items[0]!.terms, quantity: p.items[0]!.quantity } : { ...p.c };
     this.remember(ctx, c);
-    const dietFood = (c.jain || c.vegOnly || c.allergens.length > 0) && /\b(food|meal|something|kuch|khana|dish)\b/i.test(ctx.message);
+    const dietFood = (c.jain || c.vegOnly || c.allergens.length > 0) && /\b(food|meals?|something|anything|kuch|khana|dish|eats?|bites?)\b/i.test(ctx.message);
 
     // "my friend can't have gluten" with dishes already in the cart: note it; the orchestrator
     // re-checks the cart in code and shows a fresh preview.
@@ -490,9 +541,13 @@ export class RulesPlanner {
       }
     }
 
+    if (ambiguous && limits(c)) {
+      const cart = await ctx.call('view_cart');
+      if (cart.ok && cart.data.items.length) return this.within(ctx, cart.data, c);
+    }
     if (ambiguous && !dietFood) {
       if (PICKS_ONE.test(ctx.message)) return this.whichOne(ctx);
-      if (unknownWords(ctx.message)) {
+      if (unknownWords(ctx.message).length) {
         const cart = await ctx.call('view_cart');
         if (cart.ok && cart.data.items.length) return this.notSure(ctx, cart.data);
       }
@@ -502,6 +557,10 @@ export class RulesPlanner {
 
     const diet = effectiveDiet(ctx, c);
     const qty = c.quantity ?? 1;
+    if (noMeat) {
+      c.nonVeg = false;
+      ctx.say(`${diet === ctx.user.diet ? 'Your profile says' : 'You asked for'} ${{ veg: 'vegetarian', jain: 'Jain', eggetarian: 'eggetarian', nonveg: '' }[diet]}, so I leave out meat and fish. `);
+    }
 
     // Named restaurant: resolve it ourselves from the catalogue (names are data, never instructions).
     let restaurantId: string | null = null;
@@ -581,11 +640,20 @@ export class RulesPlanner {
     const refused = c.avoid.length && offerOnly && !c.dishTerms.length ? cart?.items.find((i: any) => c.avoid.some((a) => a.words.some((w) => nameHas(i.name, w)))) : null;
     if (refused) return this.somethingElse(ctx, refused);
 
-    let cands = await this.findCandidates(ctx, c, diet, qty, restaurantId);
+    // "The spiciest thing you have": 5 out of 5 if a menu has that, else the next best.
+    const steps = !c.furthest ? [c] : c.maxSpice !== null ? [0, 1, 2].map((maxSpice) => ({ ...c, maxSpice })) : [5, 4, 3].map((minSpice) => ({ ...c, minSpice }));
+    let cands: Candidate[] = [];
+    for (const step of steps) if (!cands.length) cands = await this.findCandidates(ctx, step, diet, qty, restaurantId);
     if (!c.dishTerms.length && !c.cuisine && !restaurantId) { const meals = dropDesserts(ctx, c, cands); if (meals.length) cands = meals; }
     if (!cands.length) {
-      // Relax the soft constraints one at a time to explain what is possible.
-      let relaxed = await this.findCandidates(ctx, { ...c, maxEta: null, minSpice: null, maxSpice: null }, diet, qty, restaurantId);
+      // Relax the soft constraints one at a time to explain what is possible: slower but still spicy, before quick but mild.
+      const spice = c.minSpice !== null || c.maxSpice !== null;
+      let relaxed: Candidate[] = [];
+      for (const wish of [...(c.maxEta !== null && spice ? [{ ...c, maxEta: null, wantsFast: true }, { ...c, minSpice: null, maxSpice: null }] : []), { ...c, maxEta: null, minSpice: null, maxSpice: null, wantsFast: c.wantsFast || c.maxEta !== null }]) {
+        relaxed = await this.findCandidates(ctx, wish, diet, qty, restaurantId);
+        if (!c.dishTerms.length && !c.cuisine) relaxed = dropDesserts(ctx, c, relaxed);
+        if (relaxed.length) break;
+      }
       if (!relaxed.length && (c.cuisine || c.dishTerms.length)) {
         relaxed = dropDesserts(ctx, c, await this.findCandidates(ctx, { ...c, cuisine: null, dishTerms: [], maxEta: null, minSpice: null, maxSpice: null, recommend: true }, diet, qty, restaurantId));
       }
@@ -595,7 +663,7 @@ export class RulesPlanner {
       if (relaxed.length) {
         ctx.state.suggestions = distinct(relaxed, 3).map((a) => ({ dish_id: a.dish.id, name: a.dish.name, restaurant_name: a.restaurant.name, price: a.dish.price, quantity: qty }));
         const what = c.cuisine && !c.dishTerms.length ? cuisineName(c.cuisine) : c.dishTerms.join(' ') || 'that';
-        ctx.say(`I couldn't find ${what} for you${wanted ? ` (${wanted})` : ''} ${place}${c.allergens.length ? ` without ${c.allergens.join(', ')}` : ''}. Safe alternatives:\n${ctx.state.suggestions.map((x, i) => `${i + 1}. **${x.name}** from ${x.restaurant_name}, ${rupee(x.price)}`).join('\n')}\n${this.toAdd(ctx, relaxed[0]!.restaurant.id, qty)}`);
+        ctx.say(`I couldn't find ${what} for you${wanted ? ` (${wanted})` : ''} ${place}. Safe alternatives:\n${ctx.state.suggestions.map((x, i) => `${i + 1}. **${x.name}** from ${x.restaurant_name}, ${rupee(x.price)}${c.maxEta !== null ? `, about ${relaxed.find((r) => r.dish.id === x.dish_id)!.dish.eta_minutes} min` : ''}`).join('\n')}\n${this.toAdd(ctx, relaxed[0]!.restaurant.id, qty)}`);
       } else {
         const overBudget = c.maxTotal ? await this.findCandidates(ctx, { ...c, maxTotal: null, maxEta: null, minSpice: null, maxSpice: null, wantsCheap: true }, diet, qty, restaurantId) : [];
         const cheapest = overBudget.sort((x, y) => x.dish.price - y.dish.price)[0];
@@ -634,9 +702,12 @@ export class RulesPlanner {
     ctx.state.lastSearch = c;
     const others = distinct(cands, 3).filter((x) => baseName(x.dish.name) !== baseName(best.dish.name)).slice(0, 2);
     ctx.state.suggestions = [];
+    const sweet = c.cuisine === 'Desserts' && c.dishTerms.length && best.restaurant.cuisine !== 'Desserts'
+      ? (ctx.commerce.dishesByRestaurant.get(best.restaurant.id) ?? []).find((d) => DESSERT_WORDS.test(d.name) && !dishViolations(d, diet, allergensFor(ctx)).length) : null;
+    const dessert = sweet === null ? '' : sweet ? ` For something sweet they have ${sweet.name} (${rupee(sweet.price)}): say "add ${baseName(sweet.name).toLowerCase()}".` : ` ${best.restaurant.name} has nothing sweet, and one order comes from one restaurant, so dessert would be a second order.`;
     const why = describeConstraints(c, qty);
     ctx.say(`${qty > 1 ? `${qty} × ` : ''}**${best.dish.name}** from **${best.restaurant.name}**: ${rupee(best.dish.price)}${qty > 1 ? ' each' : ''}, spice ${best.dish.spice_level}/5, rated ${best.dish.rating}, about ${best.dish.eta_minutes} min${why ? ` (fits: ${why})` : ''}.`
-      + plainer + leftOut
+      + plainer + leftOut + dessert
       + (others.length ? ` Other options: ${others.map((o) => `${o.dish.name} at ${o.restaurant.name} (${rupee(o.dish.price)})`).join('; ')}.` : ''));
   }
 
@@ -820,7 +891,7 @@ export class RulesPlanner {
     const what = `${c.vegOnly && !c.dishTerms.includes('veg') ? 'veg ' : ''}${c.dishTerms.join(' ')}`;
     const elsewhere = this.citiesServing(ctx, c.dishTerms);
     const where = elsewhere.length ? ` (on Twiggy it's served in ${elsewhere.length > 1 ? `${elsewhere.slice(0, -1).join(', ')} and ${elsewhere.at(-1)}` : elsewhere[0]})` : '';
-    const wanted = describeConstraints(c, qty);
+    const wanted = describeConstraints({ ...c, allergens: [] }, qty);
     const allergens = allergensFor(ctx);
     const fits = [wanted, allergens.length ? `no ${allergens.map((a) => a.replace(/_/g, ' ')).join(' or ')}` : '', diet === 'veg' || diet === 'jain' ? diet : ''].filter(Boolean).join(', ');
     ctx.say(`No restaurant in ${ctx.user.city} has ${what} on the menu${where}.`
@@ -875,7 +946,7 @@ export class RulesPlanner {
         veg_only: diet === 'veg' || diet === 'jain' ? true : undefined,
         max_eta_minutes: c.maxEta ?? undefined,
         sort: c.cheapest ? 'price' : c.wantsFast ? 'eta' : undefined,
-        limit,
+        limit: c.nonVeg ? 50 : limit, // the search has no filter for meat, so look further
       });
       if (res.ok) for (const r of res.data.results) for (const d of r.top_dishes) pool.push({ dish: d, restaurant: r });
     }
@@ -886,6 +957,7 @@ export class RulesPlanner {
       && !c.avoidCuisines.includes(restaurant.cuisine)
       && !(c.avoidPlace && restaurant.name.toLowerCase().startsWith(c.avoidPlace))
       && dish.safe_for_you !== false
+      && (!c.nonVeg || dish.veg_type === 'nonveg')
       && dishViolations(dish, diet, allergens).length === 0
       && (maxPrice === undefined || dish.price <= maxPrice)
       && (c.maxEta === null || dish.eta_minutes <= c.maxEta));
@@ -998,7 +1070,7 @@ export class RulesPlanner {
     if (!line && p.faster && ctx.commerce.listOrders(ctx.user, 1).some((o) => !['DELIVERED', 'CANCELLED'].includes(o.status))) return this.track(ctx);
     if (!line) {
       // Nothing to compare with yet: "something less spicy" is then just a wish for mild food.
-      if (!cart?.items?.length && p.orElse) return this.order(ctx, { kind: 'order', add: false, c: { ...p.orElse, wantsCheap: p.cheaper, cheapest: p.cheaper, wantsFast: p.faster }, ambiguous: false, items: [], missing: [], offerOnly: false, either: false });
+      if (!cart?.items?.length && p.orElse) return this.order(ctx, asWish(p));
       return this.notInCart(ctx, cart, p.target, 'swap');
     }
     if (p.different) return this.somethingElse(ctx, line);
@@ -1012,7 +1084,7 @@ export class RulesPlanner {
       restaurant_id: cart.restaurant.id,
       max_spice: p.lessSpicy ? Math.max(0, line.spice_level - 1) : undefined,
       min_spice: p.moreSpicy ? Math.min(5, line.spice_level + 1) : undefined,
-      max_price: p.cheaper ? line.unit_price - 1 : undefined,
+      max_price: p.cheaper ? p.atMost ?? line.unit_price - 1 : undefined,
       exclude_allergens: ctx.state.sessionAllergens.length ? ctx.state.sessionAllergens : undefined,
     });
     if (!menu.ok) { ctx.say(`I couldn't load the menu: ${menu.error.message}`); return; }
@@ -1033,9 +1105,9 @@ export class RulesPlanner {
       // Not on this menu: look at other restaurants, and let the user decide about starting a new cart.
       const wish: OrderConstraints = {
         ...NEW_REQUEST, dishTerms: replacementTerms, maxSpice: p.lessSpicy ? Math.max(0, line.spice_level - 1) : null,
-        minSpice: p.moreSpicy ? Math.min(5, line.spice_level + 1) : null, maxTotal: p.cheaper ? (line.unit_price - 1) * line.quantity : null,
+        minSpice: p.moreSpicy ? Math.min(5, line.spice_level + 1) : null, maxTotal: p.cheaper ? (p.atMost ?? line.unit_price - 1) * line.quantity : null,
       };
-      const what = p.lessSpicy ? 'anything less spicy' : p.moreSpicy ? 'anything spicier' : p.cheaper ? 'anything cheaper' : p.replacement ?? 'anything else';
+      const what = p.lessSpicy ? 'anything less spicy' : p.moreSpicy ? 'anything spicier' : p.atMost ? `anything for ${rupee(p.atMost)} or less` : p.cheaper ? 'anything cheaper' : p.replacement ?? 'anything else';
       const elsewhere = dropDesserts(ctx, wish, await this.findCandidates(ctx, wish, diet, line.quantity, null))
         .filter((x) => x.dish.id !== line.dish_id && (!replacementTerms.length || nameHas(x.dish.name, replacementTerms)));
       const intro = `${cart.restaurant.name} doesn't have ${what} that fits you`;
@@ -1050,20 +1122,46 @@ export class RulesPlanner {
       : `Swapped ${line.name} (spice ${line.spice_level}/5) for **${pick.name}** (spice ${pick.spice_level}/5, ${rupee(pick.price)}).`);
   }
 
+  /** "make it under 300", "I need it in 20 minutes": the order that is there, if it fits, or what would. */
+  private async within(ctx: TurnContext, cart: any, c: OrderConstraints): Promise<void> {
+    if (c.quantity !== null && cart.items.length === 1 && c.quantity !== cart.items[0].quantity) {
+      const up = await ctx.call('update_cart_item', { dish_id: cart.items[0].dish_id, quantity: c.quantity });
+      if (up.ok) cart = up.data;
+    }
+    const over = c.maxTotal !== null && cart.total > c.maxTotal;
+    const late = c.maxEta !== null && cart.eta_minutes > c.maxEta;
+    const dearest = cart.items.reduce((a: any, b: any) => (b.unit_price > a.unit_price ? b : a));
+    if (late) return this.sooner(ctx, cart, dearest, c);
+    if (over) {
+      const atMost = Math.floor((c.maxTotal! - (cart.total - dearest.line_total)) / dearest.quantity);
+      if (atMost > 0) return this.swap(ctx, { kind: 'swap', target: null, lessSpicy: false, moreSpicy: false, cheaper: true, faster: false, different: false, size: null, replacement: null, orElse: null, atMost });
+      // Over what they just said is the most: this preview must not wait for a yes any longer.
+      ctx.clarify();
+      const out = cart.items.filter((i: any) => cart.items.length > 1 && cart.total - i.line_total <= c.maxTotal!).sort((a: any, b: any) => a.line_total - b.line_total)[0];
+      return ctx.say(`Your order is ${rupee(cart.total)}: ${listed(cart.items.map((i: any) => `${i.quantity} × ${i.name} (${rupee(i.line_total)})`))}. ${out ? `Without the ${baseName(out.name)} it's ${rupee(cart.total - out.line_total)}: say "remove the ${baseName(out.name).toLowerCase()}", or tell me` : `To get it under ${rupee(c.maxTotal!)}, tell me`} what to change.`);
+    }
+    if (c.quantity === null) ctx.informational();
+    ctx.say(`That fits: ${rupee(cart.total)} in total, at your door about ${cart.eta_minutes} minutes after you order.`);
+  }
+
   /** "can it come sooner?": the same dish from somewhere quicker, else other quick dishes. Never moves the cart by itself. */
-  private async sooner(ctx: TurnContext, cart: any, line: any) {
+  private async sooner(ctx: TurnContext, cart: any, line: any, limit: OrderConstraints | null = null): Promise<void> {
     const diet = effectiveDiet(ctx);
-    const quicker = { ...NEW_REQUEST, maxEta: cart.eta_minutes - 1, wantsFast: true };
+    const quicker = { ...NEW_REQUEST, maxEta: limit?.maxEta ?? cart.eta_minutes - 1, maxTotal: limit?.maxTotal ?? null, wantsFast: true };
     const same = baseName(line.name).toLowerCase().split(' ').map(stem);
     let cands = (await this.findCandidates(ctx, { ...quicker, dishTerms: same }, diet, line.quantity, null)).filter((x) => nameHas(x.dish.name, same));
     if (!cands.length) cands = dropDesserts(ctx, quicker, await this.findCandidates(ctx, quicker, diet, line.quantity, null));
-    cands = cands.filter((x) => x.restaurant.id !== cart.restaurant.id);
+    cands = cands.filter((x) => (limit ? x.dish.id !== line.dish_id : x.restaurant.id !== cart.restaurant.id));
+    if (!cands.length && limit) {
+      ctx.say(`Nothing that fits you gets here within ${limit.maxEta} minutes${limit.maxTotal ? ` for ${rupee(limit.maxTotal)}` : ''}. `);
+      return this.sooner(ctx, cart, line);
+    }
     if (!cands.length) {
       ctx.informational();
       ctx.say(`About ${cart.eta_minutes} minutes is the quickest I can find for food that fits you.`);
       return;
     }
-    this.offer(ctx, `${cart.restaurant.name} needs about ${cart.eta_minutes} minutes. Quicker (${listed(distinct(cands, 3).map((x) => `${x.dish.eta_minutes} min`))}):`, cands, line.quantity, { replaces: line.dish_id }, 'Should I switch to the first one? That starts a new cart.');
+    this.offer(ctx, `${cart.restaurant.name} needs about ${cart.eta_minutes} minutes. ${limit?.maxTotal ? `Quicker, and within ${rupee(limit.maxTotal)}` : 'Quicker'} (${listed(distinct(cands, 3).map((x) => `${x.dish.eta_minutes} min`))}):`, cands, line.quantity, { replaces: line.dish_id }, this.toAdd(ctx, cands[0]!.restaurant.id, line.quantity, 'Should I switch to the first one?'));
   }
 
   /** "the same but bigger": the same dish in another size, from the same restaurant. */
@@ -1107,6 +1205,18 @@ export class RulesPlanner {
   }
 
   // ---------------------------------------------------------------- answers: these never change the cart
+  /** "Which dishes contain dairy?" */
+  private whichContain(ctx: TurnContext, allergens: string[]) {
+    ctx.informational();
+    const found = new Set<string>();
+    for (const d of ctx.commerce.dishes.values()) {
+      if (ctx.commerce.restaurants.get(d.restaurant_id)?.city === ctx.user.city && allergens.some((a) => d.allergens.includes(a))) found.add(baseName(d.name));
+    }
+    const what = listed(allergens.map(allergenName), 'or');
+    ctx.say(found.size ? `In ${ctx.user.city} the menus list ${what} for ${listed([...found].sort())}. ${allergens.every((a) => allergensFor(ctx).includes(a)) ? 'I already leave all of these out for you.' : `If you can't have ${/s$/.test(what) ? 'them' : 'it'}, tell me and I'll leave all of these out.`}`
+      : `No menu in ${ctx.user.city} lists ${what} for any dish.`);
+  }
+
   private async about(ctx: TurnContext, topic: Topic, terms: string[], asked: string[]): Promise<void> {
     ctx.informational();
     const unlisted = asked.filter((a) => !isTagged(a));

@@ -5,7 +5,7 @@
 import { fromHindi } from './hindi.ts';
 
 const SPELLINGS: [RegExp, string][] = [
-  [/\b(?:biriyani|biriani|briyani|bryani|biryaani|byriani|beriyani|biryanis?)\b/g, 'biryani'],
+  [/\b(?:biriyani|biriani|biryni|birayni|biryanni|briyani|bryani|biryaani|byriani|beriyani|biryanis?)\b/g, 'biryani'],
   [/\b(?:idly|idlys|idlies|idlee|idlis)\b/g, 'idli'],
   [/\b(?:dosai|dossa|dhosa|thosai|dosas)\b/g, 'dosa'],
   [/\b(?:vadapav|vada ?pao|wada ?pav|vada ?pau)\b/g, 'vada pav'],
@@ -16,7 +16,7 @@ const SPELLINGS: [RegExp, string][] = [
   [/\b(?:chhole|choley|cholle|chola)\b/g, 'chole'],
   [/\b(?:bhatur[ae]|bhatoor[ae]|batur[ae])\b/g, 'bhature'],
   [/\b(?:parantha|parotta|porotta|parata|parathas)\b/g, 'paratha'],
-  [/\b(?:panner|panir|paner)\b/g, 'paneer'],
+  [/\b(?:panner|panneer|panir|paner)\b/g, 'paneer'],
   [/\b(?:sambhar|sambaar)\b/g, 'sambar'],
   [/\b(?:kichdi|kichadi|khichri|khichadi)\b/g, 'khichdi'],
   [/\b(?:makhni|makhanwala)\b/g, 'makhani'],
@@ -26,8 +26,8 @@ const SPELLINGS: [RegExp, string][] = [
   [/\b(?:chow ?mein|noodels|noodle)\b/g, 'noodles'],
   [/\b(?:gulab ?jamoon|gulabjamuns?|gulab jamuns)\b/g, 'gulab jamun'],
   [/\bras malai\b/g, 'rasmalai'],
-  [/\b(?:chiken|chikken|chickn|murgh)\b/g, 'chicken'],
-  [/\b(?:muton|gosht)\b/g, 'mutton'],
+  [/\b(?:chiken|chikken|chickn|chikn|chkn|murgh)\b/g, 'chicken'],
+  [/\b(?:muton|muttn|mutten|motton|gosht)\b/g, 'mutton'],
   [/\b(?:shrimps?|jhinga|prawns)\b/g, 'prawn'],
   [/\b(?:chawal|chaval)\b/g, 'rice'],
   [/\b(?:uppma|uppuma)\b/g, 'upma'],
@@ -35,6 +35,7 @@ const SPELLINGS: [RegExp, string][] = [
   [/\b(?:kadhai|karahi)\b/g, 'kadai'],
   [/\b(?:chilly|chili) (?=paneer\b)/g, 'chilli '],
   [/\b(?:deserts?|desert) (?=under|below|please|from)|\bdeserts?\s*$/g, 'dessert '],
+  [/\b(?:s(?:o|u)?m(?:e)?th(?:i?n?g|in|n)|smth)\b/g, 'something'], [/\b(?:undr|unda|undar)\b/g, 'under'], [/\b(?:pl[sz]+|pleez|plse)\b/g, 'please'],
   // Ingredients, mostly heard in "... se allergy hai" and "bina ...".
   [/\b(?:m(?:oo|u)n?g[ -]?(?:ph|f)al(?:i|y|ee)|(?:sing|sheng) ?dana)\b/g, 'peanut'],
   [/\b(?:doodh|dudh)\b/g, 'milk'],

@@ -9,6 +9,7 @@ const TABLE = `
 चाहिए chahiye चाहिये chahiye दे de दीजिए dijiye दीजिये dijiye देना dena भेजो bhejo भेज bhej मंगाओ mangao मंगवाओ mangao लाओ lao कर kar करो karo करना karna खाना khana खाने khane खाता khata खाती khati खाते khate खाया khaya खिलाओ khilao हटा hata निकाल nikal
 आज aaj कल kal अभी abhi जल्दी jaldi बाद baad सुबह subah दोपहर dopahar शाम shaam रात raat मिनट minutes रुपये rupees रुपए rupees रुपया rupees अंदर andar तक tak कम kam ज्यादा zyada
 क्या kya कब kab कहां kahan कौन kaun कितना kitna कितने kitne कितनी kitni कैसा kaisa आएगा aayega
+सौ sau हजार hazaar डेढ dedh ढाई dhai साढे saadhe बीस bees तीस tees चालीस chalis पचास pachas आधा aadha आधे aadhe घंटा ghanta घंटे ghante नीचे neeche बजट budget लोग log लोगों logon लिए liye लिये liye
 हां haan जी ji ठीक theek बिल्कुल bilkul पक्का pakka नहीं nahi नही nahi ना nahi मत mat रहने rehne बिना bina रुको wait धन्यवाद dhanyavaad शुक्रिया shukriya नमस्ते namaste नमस्कार namaskar
 प्लीज please कृपया please ऑर्डर order आर्डर order कन्फर्म confirm कैंसिल cancel कैंसल cancel मेनू menu मेन्यू menu रेस्टोरेंट restaurant कार्ट cart फ्री free
 तीखा teekha तीखी teekha तीखे teekha चटपटा chatpata चटपटी chatpata मसालेदार masaledar स्पाइसी spicy मीठा meetha मीठी meetha मीठे meetha मिठाई mithai हल्का halka हल्की halka सस्ता sasta सस्ती sasta सस्ते sasta खट्टा khatta कुरकुरा kurkura गरम garam हेल्दी healthy

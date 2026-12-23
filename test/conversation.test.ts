@@ -261,6 +261,15 @@ test('"extra butter" is a wish, not a dish: the order next to it goes ahead with
   }
 });
 
+test('"add pani puri too" keeps the cart, even when pani puri was just offered from another restaurant', async () => {
+  const tok = await evalToken(srv.base, { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 900 });
+  await chat(srv.base, tok, 'masala dosa', 'too');
+  assert.match((await chat(srv.base, tok, 'something cheaper', 'too')).text, /Pani Puri/);
+  const t = await chat(srv.base, tok, 'add pani puri too', 'too');
+  assert.match(t.text, /doesn't have pani puri, and one order comes from one restaurant/);
+  assert.ok(!t.events.some((e) => e.type === 'cart' && !e.cart.items.some((i: any) => /Masala Dosa/.test(i.name))), 'the dosa stays');
+});
+
 test('a dish from somewhere else is only offered with the news that it starts a new cart', async () => {
   const tok = await user('Bengaluru');
   await chat(srv.base, tok, 'masala dosa', 'c');

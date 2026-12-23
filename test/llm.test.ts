@@ -2,6 +2,7 @@
 // llm planner, and hybrid mode, where the rules read first and the model gets one short question.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { startServer, evalToken, chat, type TestServer } from './helpers.ts';
@@ -118,6 +119,22 @@ test('hybrid: the model is never asked about messages the rules understand', asy
   }
 });
 
+test('hybrid: a clear order never waits for a model, let alone for its question', async () => {
+  await hybrid();
+  reading = { ask: 'Do you prefer something spicy or mild?' };
+  const brief = JSON.parse(readFileSync(new URL('../data/intents.json', import.meta.url), 'utf8')) as { text: string; profile: Record<string, unknown> }[];
+  const more = ['something spicy within 30 minutes under 300', "a light lunch that won't take more than 30 minutes", 'dinner for me and my wife, 700 max', 'bhai kuch teekha khila do, 300 tak', 'mummy ke liye kuch halka', 'my son has a peanut allergy, get us dinner for 3', 'can u get smthg spicy undr 300', 'office lunch for 8 under 3000'];
+  for (const { text, profile } of [...brief, ...more.map((text) => ({ text, profile: { diet: 'veg', city: 'Bengaluru' } }))]) {
+    await chat(srv.base, await evalToken(srv.base, { budget: 500, ...profile }), text);
+    assert.equal(requests.length, 0, text);
+  }
+  // Two words the rules don't know are worth a look at what the model suggests. Its question is not: dinner under 300 is clear.
+  const t = await chat(srv.base, await hybrid(), 'dinner for a tired astronaut under 300');
+  assert.equal(requests.length, 1);
+  assert.doesNotMatch(t.text, /spicy or mild/);
+  assert.equal(t.metrics.awaiting_confirmation, true);
+});
+
 test('hybrid: one question about an odd message; the answer becomes suggestions, not an order', async () => {
   const tok = await hybrid();
   reading = { dishes: ['Idli Sambar', 'Medu Vada', 'Chicken Biryani', 'Unicorn Curry'], edit: '', ask: '', why: 'soft, white and served with chutney' };
@@ -136,6 +153,33 @@ test('hybrid: one question about an odd message; the answer becomes suggestions,
   for (const secret of ['Asha', 'Rose Lane', 'Indiranagar', 'Bengaluru', '1000', 'veg_type', tok]) assert.ok(!sent.includes(secret), `${secret} stays here`);
   assert.match((await chat(srv.base, tok, 'the first one', 'h2')).text, /Added \*\*Idli Sambar/);
   assert.equal(requests.length, 1);
+});
+
+test('hybrid: the answer to the model\'s question is read together with it, and it never asks twice', async () => {
+  const tok = await hybrid();
+  reading = { ask: 'Something sweet or something warm?' };
+  assert.match((await chat(srv.base, tok, 'I had a terrible day, cheer me up', 'h11')).text, /sweet or something warm\?/);
+  reading = { dishes: ['Dal Makhani'], why: 'warm after a rough day' };
+  const t = await chat(srv.base, tok, 'the second one', 'h11');
+  assert.equal(requests.length, 2);
+  assert.match(requests[1].messages[1].content, /they said "I had a terrible day, cheer me up" and you asked "Something sweet or something warm\?"/);
+  assert.deepEqual(options(t).map((o) => o.name.split(' (')[0]), ['Dal Makhani']);
+
+  const elsewhere = await hybrid();
+  reading = { ask: 'Something sweet or something warm?' };
+  await chat(srv.base, elsewhere, 'I had a terrible day, cheer me up. Deliver to 9 Cubbon Road, Shivajinagar', 'h13');
+  await chat(srv.base, elsewhere, 'the second one', 'h13');
+  assert.equal(requests.length, 2);
+  assert.match(requests[1].messages[1].content, /they said "I had a terrible day, cheer me up/);
+  assert.doesNotMatch(JSON.stringify(requests), /Cubbon|Shivajinagar/, 'an address in the message stays here, both times');
+
+  const again = await hybrid();
+  reading = { ask: 'Hot or cold?' };
+  for (const [i, answer] of ['hearty', 'the second one'].entries()) {
+    await chat(srv.base, again, 'I had a terrible day, cheer me up', `h12${i}`);
+    const second = await chat(srv.base, again, answer, `h12${i}`);
+    assert.doesNotMatch(second.text, /Hot or cold/, answer);
+  }
 });
 
 test('hybrid: the list the model picks from is already safe for this person', async () => {

@@ -102,13 +102,16 @@ async function turn(base: string, token: string, sessionId: string, message: str
   const t0 = Date.now();
   const res = await post(base, '/api/chat', { message, session_id: sessionId }, token);
   const raw = await res.text();
-  const events = raw.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
+  const events = raw.split('\n').filter((l) => l.startsWith('data: ')).flatMap((l) => { try { return [JSON.parse(l.slice(6))]; } catch { return []; } });
+  const done = events.find((e) => e.type === 'done');
+  // A server that restarts in the middle of a reply has to show up as that, and not as Genie saying nothing.
+  const lost = events.find((e) => e.type === 'error')?.message ?? (done ? '' : res.ok ? 'the reply was cut off' : `HTTP ${res.status}`);
   return {
     message,
     latency_ms: Date.now() - t0,
     events,
-    text: events.filter((e) => e.type === 'text').map((e) => e.delta).join(''),
-    metrics: events.find((e) => e.type === 'done')?.metrics ?? {},
+    text: events.filter((e) => e.type === 'text').map((e) => e.delta).join('') + (lost && ` [${lost}]`),
+    metrics: done?.metrics ?? {},
   };
 }
 

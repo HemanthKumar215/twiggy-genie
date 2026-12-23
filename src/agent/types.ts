@@ -50,12 +50,16 @@ export interface SessionState {
   restaurants: { id: string; name: string }[];   // the last restaurant list, so "the second one" opens its menu
   avoid: Avoided[];              // dishes ruled out in this chat ("I don't want dosa today")
   asked: OrderConstraints | null; // what was already said when Genie asked "what are you in the mood for?"
+  before: Before | null;         // the same for a question the model asked: it has to know what "the second one" answers
   needsAllergy: string | null;   // "I have an allergy, get me a dosa": waiting to hear which one, then this message runs
   needsAddress: string | null;   // "send it to my mom": no preview until there is an address for "your mom"
   flaggedTold: string[];         // restaurants whose planted AI instructions the user has been told about
   deliveryAddress: string | null; // "deliver to ..." for this conversation's orders; null = saved address
   updatedAt: number;
 }
+
+/** The question a model asked, and the message it asked about. */
+export interface Before { said: string; asked: string }
 
 /** What the model made of a message the rules couldn't place. Suggestions only: code checks and acts on them. */
 export interface Reading {
@@ -80,5 +84,5 @@ export interface TurnContext {
   /** An allergy in this message was already acknowledged, so the planner needn't. */
   noted: boolean;
   /** Hybrid mode: asks the model what a loosely worded message means. Null when it can't say. */
-  read?: (dishes: string[], cart: string[]) => Promise<Reading | null>;
+  read?: (dishes: string[], cart: string[], before: Before | null) => Promise<Reading | null>;
 }
