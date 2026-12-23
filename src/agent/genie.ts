@@ -20,11 +20,12 @@ import { config } from '../config.ts';
 import { TwiggyMcpClient, type ToolOutcome } from './mcpClient.ts';
 import { cannotHave, namedAllergens, type CannotHave } from './allergies.ts';
 import { extractAddress, extractTime, looksLikeAddress } from './delivery.ts';
-import { isAffirmative, isNegative, parse, readable } from './nlu.ts';
+import { isAffirmative, isNegative, isUndecided, parse, readable } from './nlu.ts';
 import { cleanAddress, dishViolations, isTagged, sanitizeUntrustedText, type Diet } from '../safety.ts';
 import { fromHindi } from '../hindi.ts';
 import { weatherFor, weatherSuggestion } from '../weather.ts';
-import { allergenName, dishNames, dishVocabulary, listed, placeNames, RulesPlanner } from './rules.ts';
+import { RulesPlanner } from './rules.ts';
+import { allergenName, allergenReason, dishNames, dishVocabulary, listed, placeNames } from './words.ts';
 import { LlmPlanner } from './llm.ts';
 import type { GenieEvent, SessionState, TurnContext, TurnMetrics } from './types.ts';
 
@@ -219,6 +220,13 @@ export class Genie {
     ].filter(Boolean).join(' ');
   }
 
+  /** "Add D0576": ids from a menu, read as the dish and the restaurant they stand for. */
+  private withNames(message: string): string {
+    const { dishes, restaurants } = this.commerce;
+    return message.replace(/\bD\d{4}\b/gi, (id) => { const d = dishes.get(id.toUpperCase()); return d ? `${d.name} from ${restaurants.get(d.restaurant_id)!.name}` : id; })
+      .replace(/\bR\d{3}\b/g, (id) => restaurants.get(id)?.name ?? id);
+  }
+
   /** After "what's the address?": is this message one, or have they moved on? */
   private answersWithAddress(message: string): boolean {
     if (extractAddress(`deliver to ${message}`)?.where.kind === 'saved') return true;
@@ -230,7 +238,7 @@ export class Genie {
 
   async handle(opts: { user: User; token: string; sessionId: string; message: string; emit: (e: GenieEvent) => void }): Promise<TurnMetrics> {
     const { user, token, sessionId, emit } = opts;
-    let message = opts.message.trim();
+    let message = this.withNames(opts.message.trim());
     const started = Date.now();
     const state = this.state(user.id, sessionId);
     const mcp = this.client(token);
@@ -247,7 +255,7 @@ export class Genie {
       const id = `t${++tc}`;
       const clean = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
       // Code guardrail: allergens the user mentioned in chat are always forwarded to the server.
-      if (['search_restaurants', 'get_menu', 'add_to_cart'].includes(name) && state.sessionAllergens.length) {
+      if (['search_restaurants', 'get_menu', 'add_to_cart', 'preview_order'].includes(name) && state.sessionAllergens.length) {
         const ex = new Set([...(Array.isArray(clean.exclude_allergens) ? clean.exclude_allergens as string[] : []), ...state.sessionAllergens]);
         clean.exclude_allergens = [...ex];
       }
@@ -337,6 +345,7 @@ export class Genie {
         say(`I couldn't place the order: ${res.error.message}`);
         return finish();
       }
+      if (isUndecided(message)) { say(`Take your time: nothing is ordered until you say yes.\n\n${stillWaiting(pending.preview)}`); return finish(); }
       // Anything that is not a "yes" voids the pending confirmation.
       state.pending = null;
       if (isNegative(message)) {
@@ -497,7 +506,7 @@ export class Genie {
           const v = dish ? dishViolations(dish, chatDiet(user, state), all) : [];
           if (v.length) {
             const r = await call('update_cart_item', { dish_id: line.dish_id, quantity: 0 });
-            if (r.ok) { removed.push(`**${line.name}** (${v[0]!.replace(/^(allergen|diet): /, '')})`); gone ??= dish; }
+            if (r.ok) { removed.push(`**${line.name}** (${allergenReason(v[0]!) ?? v[0]!.replace(/^diet: /, '')})`); gone ??= dish; }
           }
         }
         if (removed.length) say(`\n\n⚠️ I removed ${removed.join(', ')} from the cart because of ${newJain ? 'what' : 'the allergies'} you mentioned.`);

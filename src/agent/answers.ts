@@ -60,6 +60,10 @@ const NOT_LISTED: Fixed[] = [
     asks: /\bdiabet(?:ics?|es)\b/,
     say: "The menus don't list sugar or carbs, so I can't tell what suits diabetes. Please check with the restaurant.",
   },
+  {
+    asks: /\bhow many (?:people|persons?|of us)\b[^.?!]*\b(?:serves?|feeds?|eat|share|enough)\b|\b(?:serves?|feeds?|(?:enough|sufficient|do) for) (?:\d+|one|two|three|four|five|six)\b(?=[^.!?]*\?)|\b(?:portion|serving) sizes?\b|\bhow (?:big|large) (?:is|are)\b/,
+    say: "The menus don't give portion sizes, so I can't say how many people a dish feeds. I count one per person.",
+  },
 ];
 
 /** "Extra dosa" is one more dosa. "Extra butter", "extra pav" and "extra chutney" are wishes about a dish. */

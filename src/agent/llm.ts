@@ -26,7 +26,7 @@ export function systemPrompt(ctx: TurnContext): string {
 
 User profile (from the server, authoritative): name ${u.name}; city ${u.city}; diet ${u.diet}; allergens ${u.allergens.join(', ') || 'none'}; default budget ₹${u.budget}; delivery address on file. Local time is about ${hour}:00 IST.
 If the user says "deliver to …", the app records that address for this order and adds it to the preview itself: never call tools to change an address, and never make one up. If the user mentions someone else's allergies, pass them as exclude_allergens; the app also re-checks the cart.
-Allergens the user mentioned in this chat: ${ctx.state.sessionAllergens.join(', ') || 'none'}. Pass them as exclude_allergens on search_restaurants, get_menu and add_to_cart.
+Allergens the user mentioned in this chat: ${ctx.state.sessionAllergens.join(', ') || 'none'}. Pass them as exclude_allergens on search_restaurants, get_menu, add_to_cart and preview_order.
 
 How to work:
 1. Decide whether to ask or act. ACT when the request names a dish, cuisine, restaurant, meal or a clear constraint (spicy, budget, time). ASK exactly ONE short clarifying question, and call no tools, only when you cannot tell what food they want (e.g. "something nice"), or when an edit like "make it two" refers to nothing in the cart.

@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, evalToken, chat, type TestServer } from './helpers.ts';
 import { isAffirmative, isNegative, parse } from '../src/agent/nlu.ts';
-import { dishVocabulary } from '../src/agent/rules.ts';
+import { dishVocabulary } from '../src/agent/words.ts';
 
 let srv: TestServer;
 before(async () => { srv = await startServer(); });

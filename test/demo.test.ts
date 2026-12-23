@@ -65,7 +65,7 @@ test('the preview event carries the allergies mentioned in the chat, for the pre
   const { token } = await persona('veg-bengaluru');
   const t = await chat(srv.base, token, 'chole bhature, no dairy', 'p');
   const p = t.events.find((e) => e.type === 'preview').preview;
-  assert.deepEqual(p.checked_for.allergens, ['peanut']);
+  assert.deepEqual(p.checked_for.allergens, ['peanut', 'dairy'], 'the preview itself was checked for both');
   assert.deepEqual(p.session_allergens, ['dairy']);
 });
 

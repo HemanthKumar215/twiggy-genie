@@ -50,6 +50,7 @@ const NOT_ON_MENUS: [RegExp, string | null, string[]][] = [
   [/\b(pizzas?|french fries|fries)\b/, 'Street Food', ['Pav Bhaji', 'Aloo Paratha', 'Vada Pav']],
   [/\b(pasta|spaghetti|ramen|maggi)\b/, 'Chinese', ['Veg Hakka Noodles', 'Schezwan Fried Rice']],
   [/\b(momos?|spring rolls?|dim sum|dumplings?)\b/, 'Chinese', ['Veg Manchurian', 'Chilli Paneer']],
+  [/\b(chicken 65|gobi 65|paneer 65|chill?[iy] chicken|chicken lollipop)\b/, 'Chinese', ['Kung Pao Chicken', 'Chilli Paneer', 'Veg Manchurian']],
   [/\b(sushi|fried chicken|chicken wings)\b/, 'Chinese', ['Kung Pao Chicken', 'Schezwan Fried Rice']],
   [/\b(soup)\b/, 'Chinese', ['Idli Sambar', 'Dal Makhani']],
   [/\b(naan|roti|chapati|kulcha)\b/, 'North Indian', ['Aloo Paratha', 'Chole Bhature']],
@@ -68,6 +69,9 @@ const NOT_ON_MENUS: [RegExp, string | null, string[]][] = [
 /** "A snack to go with my tea": they have the tea. */
 const DRINK_AT_HAND = /\bgo(?:es|ing)? (?:well |nicely |great )?with (?:[a-z]+ ){0,3}?(?:tea|chai|coffee|beer|wine|drinks?|coke|lassi)\b|\b(?:tea|chai|coffee|beer|wine|drinks?) (?:ke|k) saa?th\b|\b(?:tea|chai|coffee)[- ]?(?:time|break)\b/g;
 
+/** A message without the cuisines, regions and foods named in it. */
+export const withoutFood = (t: string) => [...CUISINES, ...REGIONS, ...NOT_ON_MENUS].reduce((s, [re]) => s.replace(new RegExp(re, 'g'), ' '), t);
+
 /** Is this one of the popular foods that no menu has? */
 export const isUnlistedFood = (text: string) => NOT_ON_MENUS.some(([re]) => re.test(text.toLowerCase()));
 
@@ -80,6 +84,8 @@ export interface OrderConstraints {
   light: boolean;
   vegOnly: boolean;
   jain: boolean;
+  /** "Veg biryani", "mushroom biryani": the one called Veg comes before any other. */
+  vegDish: boolean;
   /** "something non veg": with meat or fish. */
   nonVeg: boolean;
   allergens: string[];
@@ -90,6 +96,8 @@ export interface OrderConstraints {
   recommend: boolean;
   wantsFast: boolean;
   wantsCheap: boolean;
+  /** "From the closest restaurant", "near me". */
+  near: boolean;
   /** "the cheapest dosa": price decides, not the rating. */
   cheapest: boolean;
   /** "the spiciest thing you have", "not spicy at all": as far that way as the menus go. */
@@ -104,15 +112,16 @@ export interface OrderConstraints {
 }
 /** Constraints for a message that sets none. */
 export const noConstraints = (): OrderConstraints => ({
-  quantity: null, maxTotal: null, maxEta: null, minSpice: null, maxSpice: null, light: false, vegOnly: false, jain: false, nonVeg: false, allergens: [],
-  cuisine: null, meal: null, dishTerms: [], restaurantText: null, recommend: false, wantsFast: false, wantsCheap: false, cheapest: false, furthest: false, size: null,
+  quantity: null, maxTotal: null, maxEta: null, minSpice: null, maxSpice: null, light: false, vegOnly: false, vegDish: false, jain: false, nonVeg: false, allergens: [],
+  cuisine: null, meal: null, dishTerms: [], restaurantText: null, recommend: false, near: false, wantsFast: false, wantsCheap: false, cheapest: false, furthest: false, size: null,
   avoid: [], avoidCuisines: [], avoidPlace: null,
 });
 
 /** One thing the person doesn't want: what they called it, and the dish names it rules out. */
 export interface Avoided { name: string; words: string[][] }
 
-export interface DishRequest { terms: string[]; quantity: number | null }
+/** veg: "veg noodles and chicken" wants the noodles to be veg, not the whole order. */
+export interface DishRequest { terms: string[]; quantity: number | null; veg?: true }
 /** A food on no menu here. near: the closest cuisine, null for a drink, '' for something the parser has never heard of. */
 export interface MissingFood { name: string; near: string | null; like: string[] }
 export type Topic = 'spice' | 'allergens' | 'veg' | 'price' | 'eta' | 'rating' | 'restaurant' | 'address' | 'dish';
@@ -127,6 +136,9 @@ export type Parsed =
   | { kind: 'set_qty'; quantity: number; target: string | null; relative?: boolean }
   | { kind: 'swap'; target: string | null; lessSpicy: boolean; moreSpicy: boolean; cheaper: boolean; faster: boolean; different: boolean; size: 'large' | 'regular' | null; replacement: string | null; orElse: OrderConstraints | null; same?: boolean; atMost?: number }
   | { kind: 'remove'; target: string }
+  /** "As many as fit my budget". `of`: the dish, if they named it. */
+  /** `fewer`: they want to spend less, so never more of it. */
+  | { kind: 'fit'; maxTotal: number | null; fewer: boolean; of: Extract<Parsed, { kind: 'order' }> | null }
   | { kind: 'too_much' }
   | { kind: 'joins' }
   | { kind: 'greeting' }
@@ -184,13 +196,26 @@ export function isAffirmative(msg: string): boolean {
   return strong || (weak && !thanks); // "ok thanks" is a goodbye, not a yes
 }
 
-export function isNegative(msg: string): boolean {
-  const m = tidy(msg);
-  return /^(?:no+|nope|nah|nahi|nahin|mat karo|rehne do|don'?t|do not|stop|never ?mind|not now|not yet|wait|hold on|leave it|skip it|forget it)$/.test(m)
-    || /^(?:no+ )?cancel(?: (?:it|that|this|(?:the |my )?order|everything|please))*$/.test(m)
-    || /^(?:no|nope|nahi),? (?:thanks|thank you|don'?t|not (?:now|yet)|leave it|cancel|wait)/.test(m)
-    || /^(?:please )?(?:don'?t|do not) (?:order|place|book|confirm)(?: (?:it|that|this|the order|anything|yet))*$/.test(m);
+const NO = /^(?:no+|nope|nah+|nahi|nahin|mat karo|rehne do|never ?mind|not (?:now|yet|today)|wait|hold on|stop|leave it|skip it|forget (?:about )?(?:it|that|this)|(?:i(?:'ve| have)? )?changed my mind|(?:i )?(?:don'?t|do not) (?:want|need) (?:it|this|that|anything)(?: any ?more)?|(?:don'?t|do not)(?: (?:order|place|book|confirm|send)(?: (?:it|that|this|the order|anything))?)?|cancel(?: (?:it|that|this|(?:the |my )?order|everything))?)(?![a-z'])/;
+const THINKING = /^(?:let me (?:think|check|see|ask)(?: about (?:it|that|this))?|(?:give me|(?:i )?need|just|wait) (?:a|an?other|one|some|two) (?:sec(?:ond)?s?|min(?:ute)?s?|moment|time|bit|while)|(?:one|a) (?:sec(?:ond)?|min(?:ute)?|moment)|maybe(?: later)?|later|(?:i(?:'?m| am) )?(?:still )?(?:thinking|deciding|not (?:really )?sure)|(?:i )?(?:haven'?t decided|don'?t know)|ek minute|ruko)(?![a-z'])/;
+/** Words around a yes or no that don't change it: "hmm", "actually". */
+const UMM = /^(?:hmm+|hm+|umm*|uhh*|er+m*|oh|ah+|actually|well|ok(?:ay)?|sorry|so|but|and|just|please|pls|plz|genie|bhai|yaar|arre|for now|right now|then|now|yet|thanks|thank you)(?![a-z'])/;
+/** Is it made of such phrases and nothing else? "No onions" is not a no. */
+function onlySays(msg: string, what: RegExp): boolean {
+  let rest = tidy(msg), said = false;
+  while (rest) {
+    const m = what.exec(rest);
+    const word = m ?? UMM.exec(rest);
+    if (!word) return false;
+    said ||= !!m;
+    rest = rest.slice(word[0].length).replace(/^[\s,]+/, '');
+  }
+  return said;
 }
+
+export const isNegative = (msg: string) => /^(?:no|nope|nahi),? (?:thanks|thank you|don'?t|not (?:now|yet)|leave it|cancel|wait)/.test(tidy(msg)) || onlySays(msg, NO);
+/** "Let me think", "not sure yet": neither a yes nor a no. */
+export const isUndecided = (msg: string) => onlySays(msg, THINKING);
 
 // ------------------------------------------------------------------ "not that"
 /** Words that turn what follows into something to leave out: "I don't want dosa", "anything but rice". */
@@ -234,7 +259,7 @@ export function splitRefusals(t: string): { wanted: string; refused: string[] } 
 
 // ------------------------------------------------------------------ questions
 const LEAD_IN = "(?:(?:and|so|but|ok|okay|hey|hi|genie|sure|yes|wait|also|btw)[, ]+)*";
-const QUESTION_START = new RegExp(`^\\s*${LEAD_IN}(?:how|what|what's|whats|which|is|isn't|are|does|do(?= (?:you|they|i|we|these|those|any))|did|will|when|where|where's|who|why|any|kya|kitna|kitne|kitni|kaisa|kab|kaun|kahan)\\b`);
+const QUESTION_START = new RegExp(`^\\s*${LEAD_IN}(?:how|what|what's|whats|which|is|isn't|are|does|do(?= (?:you|they|i|we|these|those|any))|did|will|when|where|where's|who|why|any|tell me (?:more |something )?about|describe|kya|kitna|kitne|kitni|kaisa|kab|kaun|kahan)\\b`);
 /** Politely worded requests are requests: "can you get me a dosa?", "could I have two idli?" */
 const POLITE_REQUEST = /(?<!\b(?:what|which|where|how|when|why)(?: (?:all|else|dish(?:es)?|foods?|ones?|things?))? )\b(?:can|could|will|would|may) (?:you|i|we)(?: please)? (?:please )?(?:get|have|order|send|bring|add|make|give|arrange|book|place|find|try|do|swap|change|remove|keep|reduce|lower|limit)\b|\bhow about\b|\bwhat about\b/;
 const EXISTS = /\b(?:is|are) there\b|\bdo (?:you|they|we) (?:have|serve|sell|do)\b|\bhave you got\b|\bany(?:thing|one)?\b(?! good\b)|\bsomething\b|\bwhat (?:all |else )?(?:should|can|could|would|do) (?:i|we|you) (?:eat|have|get|order|try|suggest|recommend|pick|choose|make|serve|offer|send)\b|\bwhat (?:should|can|could) (?:i|we)\b|\bgot any\b|\bwhat(?:'?s| is| are) (?:good|popular|nice|quick|fast|cheap|light|tasty|fresh|spicy|mild|filling|healthy|available|safe|allowed)\b|\bkya (?:kya )?(?:mil\w*|khau\w*|kha[ay]\w*|khana|order kar\w*|acc?ha hai)\b|\bwhich (?:one|dish(?:es)?|foods?|items?|options?)\b|\bwhat (?:dishes|foods?|options)\b/;
@@ -270,6 +295,16 @@ const GENERIC = new Set(['veg', 'special', 'combo', 'large', 'regular', 'and', '
 // ------------------------------------------------------------------ restaurants by name
 /** Well-known chains people ask for. None is on Twiggy, and saying so beats guessing. */
 export const CHAINS = "domino'?s|kfc|mc ?donald'?s|burger king|pizza hut|subway|starbucks|taco bell|haldiram'?s?|behrouz|barbeque nation";
+/** "from somewhere open", "from any of them", "from another place that's open": no restaurant is named there. */
+const NO_NAME = /^(?:(?:the|my|an?|any|some|somewhere|anywhere|elsewhere|wherever|another|other|different|same|open|near|nearby|next|close|closest|nearest|fastest|quickest|soonest|cheapest|best|top|highest|highly|rated|popular|by|me|us|of|them|those|these|ones?|that|that's|which|is|are|can|has|have|it|else|good|nice|new|now|right|around|places?|restaurants?|shops?|outlets?|menu|cart|there|here|home|usual)(?: |$))+$|\b(?:place|restaurant|shop|joint|anywhere|somewhere)s?(?: (?:that|that's|which|who|with|where|is|open|else|near|nearby|close|now|around|here)\b.*)?$/;
+/** The nearest restaurant, as opposed to "the closest thing to lemon rice". */
+const NEAR = /\b(?:closest|nearest)(?: [a-z]+){0,2} (?:place|restaurant|outlet|shop|kitchen|joint)s?\b|\bnearest\b(?! (?:to (?!me\b|us\b|here\b|my\b)|(?:safe )?(?:thing|match|dish|option|alternative)))|\bnear(?:by\b| me\b| here\b| my (?:place|home|house|office)\b)|\bclose (?:by\b|to (?:me|us|here|my (?:place|home|house|office))\b)/;
+/** "Only as many as fit my budget", "however many I can get for 500": the dish stays, the number gives way. */
+const AS_MANY = /\bas many\b|\b(?:how|what)ever many\b|\b(?:reduce|lower|cut|bring)(?: down)?(?: on)? the (?:quantity|number|amount)\b/g;
+/** "Cut it down to my budget", "make it fit in 500": fewer of them, when a budget is named. */
+const FEWER = /\b(?:cut|trim|bring|scale|reduce|get) (?:it|this|that|them|the (?:order|bill|total|cost)) (?:back )?down\b|\b(?:make|get) (?:it|this|that|them|the order|everything) fit\b/g;
+/** "How many pani puris can I get for 300?" */
+const HOW_MANY = /\bhow many\b(?=[^?]*\b(?:can|could|would|will|do|does)\b[^?]*\b(?:get|buy|afford|order|have|fits?|covers?)\b)/g;
 /** Words just before a restaurant's name that turn it down: "not from Chaat Hub 1". */
 const TURNS_DOWN = /(?:\b(?:but|and|just|i)\s+)*\b(?:(?<!why )(?:not|don'?t|do not)|never|except|avoid|other than|instead of|any(?:where|thing) but|skip|hate|(?:tired|bored|sick) of)\b[^,.;!?]*$/;
 
@@ -305,12 +340,12 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
   const cannot = cannotHave(t, dishVocab);
   const asks = (/\?\s*$/.test(t) || QUESTION_START.test(t) || /\bkya (?:kya )?(?:mil(?:eg|t|\b)|khau|kha[ay]|khana)/.test(t)) && !POLITE_REQUEST.test(t);
 
-  if ((/\bcancel\b.*\b(order|it)\b|\border cancel\b/.test(t) && !/\bcart\b/.test(t)) || /^\s*(please )?cancel( that| this| please)*\s*[.!]*\s*$/.test(t)) return { kind: 'cancel_order' };
+  if ((/\bcancel\b.*\b(order|it)\b|\border cancel\b/.test(t) && !/\bcart\b/.test(t)) || /^\W*(?:(?:please|ok(?:ay)?|no|hmm+|actually|just|sorry)\W+)*cancel( that| this| please)*\s*[.!]*\s*$/.test(t)) return { kind: 'cancel_order' };
   if (/(?<!\b(?:from|than|not|except|like) )\b(my usual|the usual|usual order|same as (last|before)|same again|order again|repeat (my )?(last )?order|reorder)\b/.test(t)) return { kind: 'usual' };
   if (/\b(track|where('s| is) my (order|food|delivery)|order status|status of (my|the) order|kab aayega|kahan hai|what did i order|my (last|recent|previous) orders?|show (me )?my orders?)\b/.test(t)) return { kind: 'track' };
   if (/\b(clear|empty|reset) (the |my )?cart\b|\b(remove|delete) everything\b|\bstart (over|again|fresh)\b/.test(t)) return { kind: 'clear_cart' };
   if (/\b(checkout|check out|review (my |the )?cart|place (the |my )?order|order (it )?now|that'?s (all|it)|i'?m done)\b|\bbill(?: please| lao| do)?\s*[.!?]*\s*$/.test(t)) return { kind: 'checkout' };
-  if (/\b(show|view|see|check|open)\b[^?]*\bcart\b|\bwhat\b[^?]*\bcart\b|^\s*(my )?cart\s*\??\s*$/.test(t)) return { kind: 'show_cart' };
+  if (/\b(show|view|see|check|open)\b[^?]*\bcart\b|\b(?:what|how many|how much)\b[^?]*\bcart\b|^\s*(my )?cart\s*\??\s*$/.test(t)) return { kind: 'show_cart' };
   if (/^\s*(hi+|hello|hey|namaste|namaskar|hola|yo|good (morning|afternoon|evening)|(hi |hey |hello )?(genie )?(how are you|how's it going|what's up))( genie| there| doing)?\s*[!.,?]*\s*$/.test(t)) return { kind: 'greeting' };
   if (/^\s*(help|help me|what can you do|what do you do|how does (this|it) work|who are you|what is this)\s*[?.!]*\s*$/.test(t)) return { kind: 'help' };
   if (/^\s*(?:(?:ok(?:ay)?|great|cool|nice|awesome|perfect|good)[, ]*)*(?:thanks?(?: you)?|thx|shukriya|dhanyavaad|bye|goodbye|good ?night|see you|great|awesome|nice|cool)(?: so much| a lot| genie| then| bye)*\s*[!.]*\s*$/.test(t)) return { kind: 'thanks' };
@@ -323,8 +358,17 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
   const amounts = readAmounts(t, places);
 
   // ---------------------------------------------------------------- cart edits
-  const mk = /\b(?:make (?:it|that|them|this)|change (?:it|that) to|i want|i'll take|let'?s do|karo|kar do)\s+(\d+|[a-z]+)\b(?:\s+(?:of\s+)?(?:the\s+)?([a-z ]+?))?\s*(?:instead|please|plates?)?\s*$/.exec(t.trim());
-  if (mk && !/^an?$/.test(mk[1]!) && parseNumber(mk[1]) && parseNumber(mk[1]) !== amounts.maxTotal && /\bmake|change|karo|kar do\b/.test(t)) {
+  const limited = amounts.maxTotal !== null || /\b(?:budget|afford)\b/.test(t);
+  const some = t.replace(AS_MANY, ' ').replace(limited ? HOW_MANY : /$^/, ' ').replace(limited ? FEWER : /$^/, ' ');
+  if (some !== t) {
+    const of = parse(some, dishVocab, dishNames, places, true);
+    return { kind: 'fit', maxTotal: amounts.maxTotal, fewer: !/\bmany\b/.test(t), of: of.kind === 'order' && of.items.length ? { ...of, offerOnly: of.offerOnly || /\bhow many\b/.test(t) } : null };
+  }
+  const mk = /\b(?:make (?:it|that|them|this)|change (?:it|that) to|(?:reduce|cut|lower|bring|drop) (?:it|that|them|this)(?: down)? to|i want|i'll take|let'?s do|karo|kar do)\s+(\d+|[a-z]+)\b(?:\s+(?:of\s+)?(?:the\s+)?([a-z ]+?))?\s*(?:instead|please|plates?)?\s*$/.exec(t.trim());
+  if (mk && !/^an?$/.test(mk[1]!) && parseNumber(mk[1]) && parseNumber(mk[1]) !== amounts.maxTotal && /\b(?:make|change|karo|kar do|reduce|cut|lower|bring|drop)\b/.test(mk[0])) {
+    // "A masala dosa from Sweet Corner, and make it two" is still an order.
+    const first = parse(t.trim().slice(0, mk.index), dishVocab, dishNames, places, true), quantity = parseNumber(mk[1])!;
+    if (first.kind === 'order' && first.items.length === 1 && !first.offerOnly) return { ...first, c: { ...first.c, quantity }, items: [{ ...first.items[0]!, quantity }] };
     return { kind: 'set_qty', quantity: parseNumber(mk[1])!, target: mk[2]?.trim() || null };
   }
   const makeThe = new RegExp(`\\bmake (?:the|my) ([a-z ]+?) (?:into |to )?(${COUNT})\\s*(?:please|plates?)?\\s*$`).exec(t.trim());
@@ -351,7 +395,7 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
     cheaper: /\b(cheaper|less expensive|(?:too|bit|little|quite|rather|very|so|kinda) (?:too )?(?:expensive|costly|pricey|steep)|(?:over|above|out of) my budget|sasta)\b/.test(s),
     faster: /\b(faster|quicker|sooner|(?:too|so|very) (?:slow|long)|jaldi wala)\b/.test(s),
     size: /\b(bigger|larger|large (?:one|portion|size)|upsize)\b/.test(s) ? 'large' as const : /\b(smaller|(?:small|regular) (?:one|portion|size))\b/.test(s) ? 'regular' as const : null,
-    different: /\b(something (else|different)|different (one|dish|option)|another (option|dish)|other (options?|dishes)|anything else|kuch aur|don'?t like (it|this|that))\b/.test(s),
+    different: /\b(something (else|different)|different (one|dish|option)|another (option|dish)|other (options?|dishes)|(?:more|other|different) (?:options|choices|ideas|suggestions)|show (?:me )?more|(?:any|what) ?(?:thing)? else|kuch aur|don'?t like (it|this|that))\b|\bnot (?:that|this|these|those)(?: ones?)?\s*(?:[.,!]|$)/.test(s),
   });
   const sw = /\b(?:swap|replace|change|switch)\s+(?:the\s+|my\s+)?(.+?)\s+(?:for|with|to)\s+(.+?)\s*[.!?]*\s*$/.exec(t.trim());
   if (sw) {
@@ -379,9 +423,10 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
   if (/\b(jaldi|quick(ly)?|quickest|fast|fastest|asap|hurry|urgent|rush)\b/.test(t)) c.wantsFast = true;
   if (/\b(cheap|cheapest|sasta|budget|affordable|inexpensive|economical|(?:price|cost) range|pocket[- ]friendly|value for money|broke(?! (?:up|down|my|the|his|her|it))|kam (?:paise|daam))\b/.test(amounts.rest)) c.wantsCheap = true; // "a budget of 500" is a limit, not a wish for the cheapest
   if (/\b(cheapest|lowest price|least expensive|sabse sasta)\b/.test(t)) c.cheapest = true;
+  c.near = NEAR.test(t);
   c.size = /\b(large|regular|combo)\b/.exec(t)?.[1] ?? null;
 
-  if (/\b(less spicy|not spicy|non[- ]spicy|mild|milder|(?:no|low|less|zero)(?: (?:in|on))? spice|least spic(?:e|y)|mildest|kam (?:teekha|tikha|mirchi?|spicy)|mirchi? kam|bland)\b/.test(t) || refuses(/\b(?:spic(?:e|es|y)|hot|chill?i(?:es)?|mirchi?|teekha|tikha)$/)) c.maxSpice = 2;
+  if (/\b(less spicy|not spicy|non[- ]spicy|mild|milder|(?:no|low|less|zero)(?: (?:in|on))? spice|least spic(?:e|y)|mildest|kam (?:teekha|tikha|mirchi?|spicy)|mirchi? kam|bland|(?:nahi|nahin|mat) (?:chahiye )?(?:spicy|teekha|tikha)|(?:spicy|teekha|tikha) (?:nahi|nahin|mat))\b/.test(t) || refuses(/\b(?:spic(?:e|es|y)|hot|chill?i(?:es)?|mirchi?|teekha|tikha)$/)) c.maxSpice = 2;
   else if (/\b(extra spicy|very spicy|super spicy|really spicy|extremely spicy|spicier|spiciest|hottest|as (?:hot|spicy) as|more spicy|(?:bahut|sabse|zyada) (?:teekha|tikha))\b/.test(wanted)) c.minSpice = 4;
   else if (/\b(spicy|teekha|tikha|hot|fiery|chatpata|masaledar)\b/.test(wanted)) c.minSpice = 3;
   else if (/\b(toddler|baby|little one|kids?|child(?:ren)?|ba(?:c|ch)?ch(?:a|e|i|on?)|grand(?:ma|pa|mother|father)|elderly)\b/.test(t)) c.maxSpice = 2;
@@ -392,9 +437,9 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
   if ((/\b(veg|vegetarians?|vegan|shakahari|pure veg)\b/.test(wanted) && !/\bnon[- ]?veg\b/.test(wanted)) || refuses(/^(?:meat|non[- ]?veg)/)) c.vegOnly = true;
   if (/\b(?:non[- ]?veg(?:etarian)?|meat|meaty)\b/.test(wanted) && !/\b(?:is|was|are) (?:it|this|that|the \w+)\b/.test(t)) c.nonVeg = true;
 
-  const from = /(?<!\b(?:back|home|came|come|coming|returned|returning|straight|fresh|away|far) )\bfrom\s+([a-z0-9&' ]+?)(?=\s*(?:,|\.|!|\?|$|\bwhatever\b|\band\b|\bplease\b|\bunder\b|\bfor\b|\bwith\b))/.exec(wanted);
+  const from = /(?<!\b(?:back|home|came|come|coming|returned|returning|straight|fresh|away|far) )\bfrom\s+([a-z0-9&' ]+?)(?=\s*(?:,|\.|!|\?|$|\b(?:whatever|and|please|under|for|with|to|in|at)\b))/.exec(wanted);
   // "I get hives from peanuts" names no restaurant.
-  if (from && !/^(the |my )?(menu|cart|there|here|home|usual)$|\b(place|restaurant|anywhere|somewhere)s?$/.test(from[1]!.trim()) && !cannot.words.has(stem(from[1]!.trim().split(' ').pop()!))) c.restaurantText = from[1]!.trim();
+  if (from && !NO_NAME.test(from[1]!.trim()) && !/^(?:rs\.? ?)?\d+(?: (?:rs|rupees?))?$/.test(from[1]!.trim()) && !cannot.words.has(stem(from[1]!.trim().split(' ').pop()!))) c.restaurantText = from[1]!.trim();
   // Restaurant names are not cuisines: "order from Sweet Corner 85" is not a wish for sweets.
   const region = REGIONS.find(([re]) => re.test(c.restaurantText ?? wanted));
   if (region && (!c.restaurantText || region[0].exec(c.restaurantText)?.[0] === c.restaurantText)) { c.cuisine = region[1]; c.restaurantText = null; }
@@ -462,10 +507,13 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
   const choosing = /\bbetween\b|\bcan'?t decide\b/.test(wanted);
   const options = splitDishes(choosing ? wanted.replace(/\band\b/g, ' or ') : wanted, dishWords, dishNames, null, /\s*(?:\/|\b(?:or|ya|vs|versus)\b)\s*/);
   const either = options.length > 1;
-  const items = either ? options : splitDishes(wanted, dishWords, dishNames, amounts.people);
+  let items = either ? options : splitDishes(wanted, dishWords, dishNames, amounts.people);
+  if (!items.length && options.length === 1 && options[0]!.terms.length < c.dishTerms.length) { items = options; c.dishTerms = options[0]!.terms; } // "veg noodles or chicken noodles?": only one of them exists
   // "One biryani for two", "3 dosas for 4 people": they said how many plates.
   if (amounts.people !== null && items.length === 1 && items[0]!.quantity !== null && (items[0]!.quantity > 1 || /\b(?:one|1|single|ek)\b/.test(amounts.rest))) c.quantity = items[0]!.quantity;
   if (amounts.each && c.maxTotal !== null) c.maxTotal *= c.quantity ?? 1;
+  if (items.length > 1 && items.some((i) => i.veg) && !refuses(/^(?:meat|non[- ]?veg)/) && !/\bveg(?:etarians?|an)\b|\bpure veg\b|\b(?:all|only|everything) veg\b|\bveg only\b/.test(wanted)) c.vegOnly = items.every((i) => i.veg);
+  c.vegDish = items.length === 1 && (!!items[0]!.veg || /\b(?:mushroom|gobi|cauliflower|palak|methi|corn|soya|jackfruit|kathal|vegetable) (?!and\b|or\b)[a-z]+/.test(wanted));
   const add = /^\s*(also|and|plus|add|aur)\b|\b(too|as well|bhi)\s*[.!]*\s*$/.test(t);
   // "I only have 150 rupees": show what that buys.
   const onBudget = c.maxTotal !== null && /\b(?:i|we)(?:'ve)? (?:only |just )*(?:have|got) (?:(?:only|just|exactly|about|around|like|a budget of) )*(?:₹|rs\.?|inr)? ?\d/.test(t);
@@ -510,7 +558,8 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
     if (contents.length && !cannot.avoid.length && /\b(?:which|what)\b[^?]*\b(?:contains?|containing|ha(?:s|ve|ving)|with|includes?|uses?)\b/.test(t) && !/\b(?:it|this|that)\b/.test(t.replace(/\bin it\b/, ' '))) return { kind: 'about', topic: 'allergens', terms: [], allergens: [...new Set(contents)], list: true };
     // "Does it contain sesame?": an honest "the menus don't say" needs to know what was asked.
     const untagged = /\b(?:has|have|contains?|with|any|uses?|made (?:of|with|from)|in (?:it|this|that))\b/.test(t) ? untaggedIn(t).filter((w) => !dishVocab.has(w)) : [];
-    const topic = untagged.length && !c.dishTerms.length ? 'allergens' : questionTopic(t);
+    // The "veg" in "what is veg manchurian?" is part of a name.
+    const topic = untagged.length && !c.dishTerms.length ? 'allergens' : questionTopic(t.replace(/\bveg (?=([a-z]+))/g, (m, w: string) => (dishWords(w).length ? '' : m)));
     if (topic && (!EXISTS.test(t) || (untagged.length && /\b(?:it|this|that)\b/.test(t))) && !c.cuisine && !c.restaurantText && !c.maxTotal && !c.meal && !c.cheapest && !c.furthest) {
       const allergens = [...new Set([...contents, ...untagged])];
       // "does it have peanuts?" names an allergen, not the dish Peanut Chikki.
@@ -518,7 +567,7 @@ export function parse(msg: string, dishVocab: Set<string>, dishNames: string[][]
       return { kind: 'about', topic, terms, allergens };
     }
     const plain = !c.cheapest && !c.recommend && c.minSpice === null && c.maxTotal === null;
-    if (!topic && plain && c.dishTerms.length && /^\s*(?:what(?:'s| is| are)|kya hai)\b/.test(t)) return { kind: 'about', topic: 'dish', terms: c.dishTerms, allergens: [] };
+    if (!topic && plain && c.dishTerms.length && /^\s*(?:what(?:'s| is| are)|tell me (?:more |something )?about|describe|kya hai)\b/.test(t)) return { kind: 'about', topic: 'dish', terms: c.dishTerms, allergens: [] };
     if (!hasSubject && !onlyRefuses && !missing.length && !EXISTS.test(t)) return { kind: 'question' };
   }
 
@@ -540,9 +589,9 @@ function splitDishes(t: string, dishWords: (s: string) => string[], names: strin
     if (terms.join() === 'sambar' && out.length && !fits([...out.at(-1)!.terms, 'sambar'])) continue; // it comes with the dosa
     const q = new RegExp(`(?:^|\\s)(${COUNT}|do)\\s+(?:x\\s+)?(?:plates?\\s+(?:of\\s+)?|portions?\\s+(?:of\\s+)?)?([a-z]+)`).exec(part);
     const quantity = q ? (q[1] === 'do' ? (dishWords(q[2]!).length ? 2 : null) : parseNumber(q[1])) : null;
-    const prev = out.at(-1);
-    if (prev && joinable && quantity === null && fits([...prev.terms, ...terms])) prev.terms.push(...terms.filter((w) => !prev.terms.includes(w)));
-    else out.push({ terms, quantity: quantity ?? each });
+    const prev = out.at(-1), veg = /(?<!\bnon[- ]?)\bveg\b/.test(part);
+    if (prev && joinable && quantity === null && !!prev.veg === veg && fits([...prev.terms, ...terms])) prev.terms.push(...terms.filter((w) => !prev.terms.includes(w)));
+    else out.push({ terms, quantity: quantity ?? each, ...(veg ? { veg } : {}) });
     joinable = true;
   }
   return out;

@@ -23,6 +23,7 @@ async function connect(profile: Record<string, unknown>) {
   const token = await evalToken(srv.base, profile);
   const c = new Client({ name: 'grader-sim', version: '1' });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${srv.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  await c.listTools(); // like every real assistant; from here on the client checks each answer against the published format
   return c;
 }
 const call = async (c: Client, name: string, args: Record<string, unknown> = {}) => {

@@ -63,10 +63,11 @@ CREATE TABLE IF NOT EXISTS dishes (
 CREATE INDEX IF NOT EXISTS idx_dishes_restaurant ON dishes(restaurant_id);
 
 CREATE TABLE IF NOT EXISTS carts (
-  user_id       TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  restaurant_id TEXT REFERENCES restaurants(id),
-  version       INTEGER NOT NULL DEFAULT 0,
-  updated_at    TEXT NOT NULL
+  user_id            TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  restaurant_id      TEXT REFERENCES restaurants(id),
+  excluded_allergens TEXT NOT NULL DEFAULT '[]', -- allergies mentioned for this order only, on top of the profile
+  version            INTEGER NOT NULL DEFAULT 0,
+  updated_at         TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS cart_items (
@@ -147,8 +148,9 @@ export function openDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
   // Columns added after the first release: add them to databases created before.
-  const cols = (db.prepare('PRAGMA table_info(confirmations)').all() as { name: string }[]).map((c) => c.name);
-  if (!cols.includes('address')) db.exec('ALTER TABLE confirmations ADD COLUMN address TEXT');
+  const has = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
+  if (!has('confirmations', 'address')) db.exec('ALTER TABLE confirmations ADD COLUMN address TEXT');
+  if (!has('carts', 'excluded_allergens')) db.exec("ALTER TABLE carts ADD COLUMN excluded_allergens TEXT NOT NULL DEFAULT '[]'");
   seedIfEmpty(db);
   return db;
 }

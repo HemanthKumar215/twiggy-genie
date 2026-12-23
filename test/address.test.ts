@@ -154,6 +154,9 @@ test('where and when are read from the sentence: a person or "tonight" is not an
     ['masala dosa, deliver to 45 Brigade Road', ['45 Brigade Road', 'masala dosa']], ['send it to Flat 4B, Rose Apartments', ['Flat 4B, Rose Apartments', '']], ['12 MG Road pe bhej do', ['12 MG Road', '']],
     ['send it to my mom', ['? your mom', '']], ['pav bhaji, deliver to my office', ['? your office', 'pav bhaji']], ["deliver to my friend's place", ["? your friend's place", '']], ['mummy ko bhej do', ['? your mummy', '']],
     ['send it to me at my office', ['? your office', '']], ['deliver to a different address', ['? ', '']], ['my address is wrong', ['? ', '']], ['deliver to my new flat', ['? ', '']],
+    ['deliver a masala dosa to my office', ['? your office', 'deliver a masala dosa']], ['send 2 dosas to 12 MG Road, Bengaluru', ['12 MG Road, Bengaluru', 'send 2 dosas']], ['get me a dosa delivered to my hostel', ['? your hostel', 'get me a dosa']],
+    ['pav bhaji from Urban Co 37 to my office please', ['? your office', 'pav bhaji from Urban Co 37']], ['send a butter chicken to my mom', ['? your mom', 'send a butter chicken']], ['can you send it to my office?', ['? your office', '']],
+    ['pav bhaji for my office party', null], ['dosa close to my place', null], ["I'm going to my office", null], ['add a dosa to the team order', null], ['cut it down to my budget', null], ['something from 200 to 300, street food', null],
     ['deliver to my home', ['saved', '']], ['deliver to me', ['saved', '']], ['mere ghar pe bhej do', ['saved', '']],
     ['send me a dosa', null], ['mujhe dosa bhej do', null], ['can you deliver to Whitefield?', null], ['deliver at once', null], ['order for my mom', null],
   ] as [string, [string, string] | null][]) assert.deepEqual(where(say), want, say);

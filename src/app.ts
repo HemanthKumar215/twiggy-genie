@@ -126,12 +126,14 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   // ---------------------------------------------------------- cart
   app.get('/api/cart', auth, h((req) => commerce.viewCart(req.user!)));
   app.post('/api/cart/items', auth, h((req) =>
-    commerce.addToCart(req.user!, req.body?.dish_id, req.body?.quantity ?? 1, { replace_cart: !!req.body?.replace_cart })));
+    commerce.addToCart(req.user!, req.body?.dish_id, req.body?.quantity ?? 1, { replace_cart: !!req.body?.replace_cart, extra_allergens: req.body?.exclude_allergens })));
   app.patch('/api/cart/items/:dishId', auth, h((req) => commerce.updateCartItem(req.user!, String(req.params.dishId), req.body?.quantity)));
   app.delete('/api/cart', auth, h((req) => commerce.clearCart(req.user!)));
 
   // ---------------------------------------------------------- orders
-  app.post('/api/orders/preview', auth, h((req) => commerce.previewOrder(req.user!, { max_total: req.body?.max_total, delivery_address: req.body?.delivery_address })));
+  app.post('/api/orders/preview', auth, h((req) => commerce.previewOrder(req.user!, {
+    max_total: req.body?.max_total, delivery_address: req.body?.delivery_address, exclude_allergens: req.body?.exclude_allergens,
+  })));
   app.post('/api/orders', auth, h((req, res) => { res.status(201); return commerce.placeOrder(req.user!, req.body ?? {}); }));
   app.get('/api/orders', auth, h((req) => commerce.listOrders(req.user!)));
   app.get('/api/orders/history', auth, h((req) => commerce.orderHistory(req.user!)));

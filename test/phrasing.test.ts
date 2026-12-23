@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, evalToken, chat, type ChatTurn, type TestServer } from './helpers.ts';
 import { parse, splitRefusals } from '../src/agent/nlu.ts';
-import { dishNames, dishVocabulary, placeNames } from '../src/agent/rules.ts';
+import { dishNames, dishVocabulary, placeNames } from '../src/agent/words.ts';
 
 let srv: TestServer;
 before(async () => { srv = await startServer(); });

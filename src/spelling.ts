@@ -33,6 +33,7 @@ const SPELLINGS: [RegExp, string][] = [
   [/\b(?:uppma|uppuma)\b/g, 'upma'],
   [/\b(?:aaloo|alu)\b/g, 'aloo'],
   [/\b(?:kadhai|karahi)\b/g, 'kadai'],
+  [/\btika\b/g, 'tikka'],
   [/\b(?:chilly|chili) (?=paneer\b)/g, 'chilli '],
   [/\b(?:deserts?|desert) (?=under|below|please|from)|\bdeserts?\s*$/g, 'dessert '],
   [/\b(?:s(?:o|u)?m(?:e)?th(?:i?n?g|in|n)|smth)\b/g, 'something'], [/\b(?:undr|unda|undar)\b/g, 'under'], [/\b(?:pl[sz]+|pleez|plse)\b/g, 'please'],

@@ -6,7 +6,7 @@ import { openDb } from '../src/db.ts';
 import { Commerce } from '../src/commerce.ts';
 import { readAmounts } from '../src/agent/amounts.ts';
 import { readable } from '../src/agent/nlu.ts';
-import { placeNames } from '../src/agent/rules.ts';
+import { placeNames } from '../src/agent/words.ts';
 
 const places = placeNames(new Commerce(openDb(':memory:')));
 type Row = [say: string, rupees: number | null, minutes?: number | null, people?: number | null, each?: boolean];

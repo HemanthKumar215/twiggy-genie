@@ -11,6 +11,7 @@ after(async () => { await srv.close(); });
 async function connect(token: string) {
   const c = new Client({ name: 'test', version: '1' });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${srv.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  await c.listTools(); // like every real assistant; from here on the client checks each answer against the published format
   return c;
 }
 const err = (r: any) => JSON.parse(r.content[0].text).error;

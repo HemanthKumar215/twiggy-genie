@@ -3,13 +3,20 @@
 // without a word, and an allergy mentioned in Hinglish still got Peanut Chikki.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startServer, evalToken, chat, type ChatTurn, type TestServer } from './helpers.ts';
 import { cannotHave } from '../src/agent/allergies.ts';
 import { readable } from '../src/agent/nlu.ts';
-import { dishVocabulary } from '../src/agent/rules.ts';
+import { dishVocabulary } from '../src/agent/words.ts';
 import { cleanAllergens, dishViolations } from '../src/safety.ts';
+import { openDb, type DB } from '../src/db.ts';
+import { Commerce } from '../src/commerce.ts';
+import { createUser } from '../src/auth.ts';
+import { AppError } from '../src/errors.ts';
 
 let srv: TestServer;
 before(async () => { srv = await startServer(); });
@@ -141,4 +148,61 @@ test('an allergy that comes up while an order waits is checked before that order
   const yes = await chat(srv.base, cook, 'yes', 'w');
   assert.ok(!yes.events.some((e) => e.type === 'order'), 'the yes adds the alternative, it orders nothing');
   assert.ok((await cartOf(cook)).every((i) => !i.allergens.includes(G)));
+});
+
+// An assistant hears "she can't have peanuts" once and may forget to repeat it with every call. The cart doesn't.
+/** Tiffin Hub 10 in Hyderabad, where lemon rice has peanuts and masala dosa has nothing. */
+function table(db: DB = openDb(':memory:')) {
+  const c = new Commerce(db), u = createUser(db, { isEval: true, city: 'Hyderabad', diet: 'veg', allergens: [], budget: 1500 });
+  const dish = (name: string, at = 'R010') => c.dishesByRestaurant.get(at)!.find((d) => d.name.startsWith(name))!.id;
+  const refused = (fn: () => unknown): AppError => { try { fn(); } catch (e) { if (e instanceof AppError) return e; throw e; } throw new Error('it went through'); };
+  return { c, u, refused, dosa: dish('Masala Dosa'), lemon: dish('Lemon Rice'), saysPeanut: { extra_allergens: ['peanuts'] } };
+}
+
+test('an allergy that was only said stays with the cart until it is ordered or cleared', () => {
+  const { c, u, refused, dosa, lemon, saysPeanut } = table();
+  assert.deepEqual((c.addToCart(u, dosa, 1, saysPeanut) as any).excluded_allergens, ['peanut']);
+  const no = refused(() => c.addToCart(u, lemon)); // nobody mentions it this time
+  assert.equal(no.code, 'ALLERGEN_CONFLICT');
+  assert.match(no.message, /This order was to leave out peanut\. If that has changed, start again with clear_cart/);
+  assert.ok((no.details!.safe_alternatives as any[]).every((a) => !a.allergens.includes('peanut')));
+  assert.deepEqual(c.previewOrder(u).checked_for.allergens, ['peanut'], 'the preview says what it was checked for');
+
+  // Another restaurant is still the same meal; a cleared cart, and the next order, are not.
+  const other = [...c.dishesByRestaurant].filter(([id]) => id !== 'R010' && c.restaurants.get(id)!.city === 'Hyderabad' && c.restaurants.get(id)!.is_open).flatMap(([, menu]) => menu).filter((d) => d.veg_type === 'veg');
+  c.addToCart(u, other.find((d) => !d.allergens.includes('peanut'))!.id, 1, { replace_cart: true });
+  assert.equal(refused(() => c.addToCart(u, lemon, 1, { replace_cart: true })).code, 'ALLERGEN_CONFLICT');
+  c.placeOrder(u, { confirmation_id: c.previewOrder(u).confirmation_id });
+  assert.equal((c.addToCart(u, lemon) as any).excluded_allergens, undefined);
+  c.addToCart(u, dosa, 1, { extra_allergens: ['dairy'] });
+  c.clearCart(u);
+  assert.equal((c.addToCart(u, lemon) as any).excluded_allergens, undefined);
+});
+
+test('an allergy that comes up late is checked against what is in the cart already, and undoes the preview', () => {
+  const { c, u, refused, dosa, lemon, saysPeanut } = table();
+  c.addToCart(u, dosa);
+  c.addToCart(u, lemon);
+  const { confirmation_id } = c.previewOrder(u);
+  assert.equal(refused(() => c.addToCart(u, lemon, 1, saysPeanut)).code, 'ALLERGEN_CONFLICT');
+  assert.equal(refused(() => c.placeOrder(u, { confirmation_id })).code, 'CART_CHANGED', 'the id was for an order without that allergy');
+  const unsafe = refused(() => c.previewOrder(u));
+  assert.equal(unsafe.code, 'CART_HAS_UNSAFE_ITEMS');
+  assert.deepEqual(unsafe.details!.items, [lemon]);
+  c.updateCartItem(u, lemon, 0);
+  assert.deepEqual(c.placeOrder(u, { confirmation_id: c.previewOrder(u).confirmation_id }).items.map((i) => i.dish_id), [dosa]);
+
+  // Said only at the end, with the preview itself.
+  c.addToCart(u, lemon);
+  assert.equal(refused(() => c.previewOrder(u, { exclude_allergens: ['groundnut'] })).code, 'CART_HAS_UNSAFE_ITEMS');
+});
+
+test('a database from before carts remembered allergies gets the column when it is opened', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'twiggy-')), file = join(dir, 'old.db');
+  try {
+    const old = openDb(file); old.exec('ALTER TABLE carts DROP COLUMN excluded_allergens'); old.close();
+    const db = openDb(file), { c, u, dosa, saysPeanut } = table(db);
+    assert.deepEqual((c.addToCart(u, dosa, 1, saysPeanut) as any).excluded_allergens, ['peanut']);
+    db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

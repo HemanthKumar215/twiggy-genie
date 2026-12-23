@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, evalToken, chat, type ChatTurn, type TestServer } from './helpers.ts';
 import { isAffirmative, isNegative, parse } from '../src/agent/nlu.ts';
-import { dishNames, dishVocabulary } from '../src/agent/rules.ts';
+import { dishNames, dishVocabulary } from '../src/agent/words.ts';
 
 let srv: TestServer;
 before(async () => { srv = await startServer(); });
@@ -78,7 +78,7 @@ test('several dishes in one message come from one restaurant, each with its own 
 test('what cannot be ordered is left out by name, with the reason', async () => {
   const allergic = await user('Bengaluru', 'veg', { allergens: ['peanut'] });
   const t = await chat(srv.base, allergic, 'masala dosa and peanut chikki', 'l');
-  assert.match(t.text, /left out Peanut Chikki \(it contains peanut\)/);
+  assert.match(t.text, /left out Peanut Chikki \(it contains peanuts\)/);
   assert.match((await cartOf(allergic)).join(), /^1 .*Dosa$/);
   const u = await chat(srv.base, await user('Hyderabad', 'nonveg'), 'chicken biryani, 2 butter naan and a coke', 'l');
   assert.match(u.text, /\*\*Hyderabadi Chicken Biryani[^*]*\*\*/);
@@ -152,7 +152,7 @@ test('"cancel my order" with a preview on screen drops the preview, not an earli
 test('restaurant lists and menus: look around, then pick by number or name', async () => {
   const tok = await user('Delhi');
   const list = await chat(srv.base, tok, 'which restaurants are open near me?', 'r');
-  assert.match(list.text, /Open now in Delhi/);
+  assert.match(list.text, /Open now in Delhi, nearest first/);
   const second = /2\. \*\*(.+?)\*\*/.exec(list.text)![1]!;
   const menu = await chat(srv.base, tok, 'the second one', 'r');
   assert.ok(menu.text.includes(`**${second}**`) && menu.events.some((e) => e.type === 'options'));

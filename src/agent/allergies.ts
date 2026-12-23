@@ -60,7 +60,7 @@ export const untaggedIn = (text: string) => [...new Set([...text.matchAll(new Re
 const singular = (w: string) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
 
 /** One letter added, missing, changed or swapped. */
-function nearly(a: string, b: string): boolean {
+export function nearly(a: string, b: string): boolean {
   let i = 0;
   while (i < a.length && a[i] === b[i]) i++;
   const x = a.slice(i), y = b.slice(i);

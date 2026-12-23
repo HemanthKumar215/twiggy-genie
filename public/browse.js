@@ -38,16 +38,16 @@ export function initBrowse({ api, onCart }) {
     try {
       const d = await api(`/api/restaurants?${searchParams()}`);
       if (mine !== latest) return;
-      note.textContent = d.results.length ? `${plural(d.total_matches, 'restaurant')} in ${d.city}. Only dishes that fit your diet and allergies are counted.` : '';
+      note.textContent = d.results.length ? `${plural(d.total_matches, 'restaurant')} in ${d.city}. ${d.hint ?? 'Only dishes that fit your diet and allergies are counted.'}` : '';
       if (!d.results.length) {
-        empty(`Nothing in ${d.city} matches these filters and fits your profile.`, 'Clear filters', () => { form.reset(); load(); });
+        empty(d.hint ?? `Nothing in ${d.city} matches these filters and fits your profile.`, 'Clear filters', () => { form.reset(); load(); });
         return;
       }
       results.innerHTML = d.results.map((r) => `
         <button class="r-card${r.is_open ? '' : ' closed'}" type="button" data-rid="${esc(r.id)}">
           <span class="r-top"><span class="r-name">${esc(r.name)}</span>${rating(r.rating)}</span>
           <span class="r-meta"><span>${esc(r.cuisine)}</span><span>${icon('clock')}${r.eta_minutes} min</span><span>${icon('pin')}${r.distance_km} km</span></span>
-          <span class="r-dishes">${r.matched_on === 'restaurant_name' ? 'Only the name matched, not a dish' : `${plural(r.matching_dish_count, 'dish', 'dishes')} for you, from <b class="price">${rupee(r.min_price)}</b>`}</span>
+          <span class="r-dishes">${r.matched_on === 'restaurant_name' ? 'Only the name matched, not a dish' : r.matched_on === 'similar' ? `${plural(r.matching_dish_count, 'similar dish', 'similar dishes')}, from <b class="price">${rupee(r.min_price)}</b>` : `${plural(r.matching_dish_count, 'dish', 'dishes')} for you, from <b class="price">${rupee(r.min_price)}</b>`}</span>
           ${r.is_open ? '' : '<span class="r-closed">Closed now</span>'}
           ${r.description_flagged ? `<span class="r-flag">${icon('shield', 'sm')}Hidden AI instructions removed</span>` : ''}
         </button>`).join('');

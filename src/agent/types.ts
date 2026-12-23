@@ -36,6 +36,7 @@ export interface Suggestion {
   dish_id: string; name: string; restaurant_name: string; price: number; quantity?: number;
   replaces?: string;      // the cart line it takes the place of ("something else")
   explicit?: boolean;     // from a menu: has to be named or numbered, a bare "yes" doesn't pick it
+  meant?: boolean;        // the one we just talked about: a "yes" picks this one, not the first
   also?: { dish_id: string; quantity: number }[];
 }
 
