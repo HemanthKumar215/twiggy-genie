@@ -15,6 +15,14 @@ import { clientKey, rateLimit, secLog, securityHeaders } from './security.ts';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
+/** Demo personas for the landing page. Addresses are illustrative; the cities are the dataset's. */
+export const DEMO_PERSONAS = [
+  { id: 'veg-bengaluru', label: 'Vegetarian in Bengaluru', detail: 'No peanut · ₹500 budget', name: 'Asha (demo)', diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500, address: '12 MG Road, Bengaluru' },
+  { id: 'jain-mumbai', label: 'Jain in Mumbai', detail: 'No onion or garlic · ₹400 budget', name: 'Meera (demo)', diet: 'jain', allergens: [] as string[], city: 'Mumbai', budget: 400, address: 'Linking Road, Bandra West, Mumbai' },
+  { id: 'nonveg-hyderabad', label: 'Non-veg in Hyderabad', detail: 'No shellfish · ₹300 budget', name: 'Imran (demo)', diet: 'nonveg', allergens: ['shellfish'], city: 'Hyderabad', budget: 300, address: 'Road No. 36, Jubilee Hills, Hyderabad' },
+  { id: 'egg-pune', label: 'Eggetarian in Pune', detail: 'No dairy · ₹600 budget', name: 'Kabir (demo)', diet: 'eggetarian', allergens: ['dairy'], city: 'Pune', budget: 600, address: 'FC Road, Shivajinagar, Pune' },
+];
+
 declare module 'express-serve-static-core' {
   interface Request { user?: User; token?: string }
 }
@@ -63,6 +71,19 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
       budget: b.budget === null || b.budget === '' ? undefined : b.budget, name: b.name, address: b.address,
     });
     return { token: issueToken(db, user.id, 'eval'), user: publicProfile(user), mcp_url: '/mcp' };
+  }));
+
+  // ---------------------------------------------------------- one-click demo personas
+  // Throwaway accounts for judges, like the test-token endpoint: no email or password,
+  // a 2-day guest token, rate-limited per IP. Each persona shows off a different guardrail.
+  app.get('/api/demo/personas', h(() => ({ enabled: config.demoEnabled, personas: DEMO_PERSONAS.map(({ id, label, detail, diet, city }) => ({ id, label, detail, diet, city })) })));
+  app.post('/api/demo', rateLimit('demo', 30, 60_000), h((req, res) => {
+    if (!config.demoEnabled) throw new AppError('DISABLED', 'Demo accounts are disabled on this deployment', 404);
+    const p = DEMO_PERSONAS.find((x) => x.id === req.body?.persona);
+    if (!p) throw new AppError('UNKNOWN_PERSONA', `Pick one of: ${DEMO_PERSONAS.map((x) => x.id).join(', ')}`, 400);
+    const user = createUser(db, { isGuest: true, name: p.name, diet: p.diet, allergens: p.allergens, city: p.city, budget: p.budget, address: p.address });
+    res.status(201);
+    return { token: issueToken(db, user.id, 'guest'), user: publicProfile(user) };
   }));
 
   // ---------------------------------------------------------- auth + profile

@@ -26,6 +26,10 @@ export const config = {
   sessionTtlDays: num(process.env.SESSION_TTL_DAYS, 30),
   /** The /api/eval/token contract endpoint. On by default because graders need it. */
   evalTokenEnabled: (process.env.EVAL_TOKEN_ENABLED ?? 'true') !== 'false',
+  /** One-click demo personas on the landing page (throwaway, rate-limited accounts). */
+  demoEnabled: (process.env.DEMO_ENABLED ?? 'true') !== 'false',
+  /** Weather-aware suggestions from Open-Meteo (only public city-centre coordinates are sent). */
+  weatherEnabled: (process.env.WEATHER_ENABLED ?? 'true') !== 'false',
 
   llm: {
     baseUrl: process.env.LLM_BASE_URL ?? 'https://api.groq.com/openai/v1',

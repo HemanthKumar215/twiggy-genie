@@ -9,6 +9,7 @@ import type { User } from './auth.ts';
 import { AppError } from './errors.ts';
 import { config, normalizeCity } from './config.ts';
 import { etaMinutes, haversineKm, travelMinutes } from './geo.ts';
+import { fixSpelling } from './spelling.ts';
 import { cleanAddress, dishViolations, normalizeAllergens, sanitizeUntrustedText } from './safety.ts';
 
 export interface Restaurant {
@@ -81,7 +82,7 @@ export type OrderView = {
 const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'for', 'with', 'from', 'some', 'food', 'me', 'please', 'of', 'in', 'to', 'i', 'want']);
 
 function tokens(s: string): string[] {
-  return s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
+  return fixSpelling(s.toLowerCase()).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
     .map((t) => (t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t))
     .filter((t) => t && !STOP.has(t));
 }
@@ -226,7 +227,8 @@ export class Commerce {
       }
       if (!candidates.length) continue;
 
-      candidates.sort((a, b) => b.rating - a.rating || a.price - b.price);
+      candidates.sort((a, b) => (p.sort === 'price' ? a.price - b.price : p.sort === 'eta' ? a.prep_minutes - b.prep_minutes : 0)
+        || b.rating - a.rating || a.price - b.price);
       const fastest = Math.min(...candidates.map((d) => d.prep_minutes));
       results.push({
         ...this.publicRestaurant(r, user),

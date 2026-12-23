@@ -2,10 +2,12 @@ import { getDb } from './db.ts';
 import { createApp } from './app.ts';
 import { config } from './config.ts';
 import { startSimulator } from './simulator.ts';
+import { startWeather } from './weather.ts';
 
 const db = getDb(config.dbPath);
 const { app, commerce } = createApp(db);
 startSimulator(commerce);
+startWeather();
 
 // Housekeeping: expired bearer tokens are deleted hourly (they are already rejected once expired).
 const purge = () => db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());

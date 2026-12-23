@@ -1,7 +1,8 @@
 // Genie orchestrator. Planners (deterministic or LLM) decide what to search and what to put
 // in the cart. Two decisions are never left to a planner and are enforced here in code:
-//   1. An order is placed only when a preview is pending AND the user's latest message is an
-//      explicit "yes". The planner cannot even see the place_order tool.
+//   1. An order is placed only when a preview is pending AND the user's latest message is a yes
+//      and nothing but a yes ("ok, how long will it take?" is not one). The planner cannot even
+//      see the place_order tool.
 //   2. Orders above ₹2,000 (or above the user's budget) need a second "yes".
 //   3. Allergies mentioned in chat ("my friend can't have gluten") are forwarded on every
 //      search, and dishes already in the cart that conflict with them are removed.
@@ -16,6 +17,7 @@ import { config } from '../config.ts';
 import { TwiggyMcpClient, type ToolOutcome } from './mcpClient.ts';
 import { extractAddress, isAffirmative, isNegative } from './nlu.ts';
 import { cleanAddress, dishViolations, type Diet } from '../safety.ts';
+import { weatherFor, weatherSuggestion } from '../weather.ts';
 import { RulesPlanner } from './rules.ts';
 import { LlmPlanner } from './llm.ts';
 import type { GenieEvent, SessionState, TurnContext, TurnMetrics } from './types.ts';
@@ -81,7 +83,7 @@ export class Genie {
     let s = this.sessions.get(k);
     if (!s && this.sessions.size >= 5000) this.pruneSessions();
     if (!s || Date.now() - s.updatedAt > SESSION_IDLE_MS) {
-      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, deliveryAddress: null, updatedAt: Date.now() };
+      s = { history: [], pending: null, sessionAllergens: [], sessionJain: false, suggestions: [], lastAddedDishId: null, lastSearch: null, restaurants: [], deliveryAddress: null, updatedAt: Date.now() };
       this.sessions.set(k, s);
     }
     s.updatedAt = Date.now();
@@ -141,11 +143,14 @@ export class Genie {
       'late-night': ['A dessert under ₹150', 'Something quick and cheap'],
     };
     const u = hist.usual;
-    const suggestions = [...(u?.dishes.length ? ['My usual'] : []), ...ideas[slot]!];
-    const text = u?.dishes.length
+    const wx = weatherSuggestion(user.city);
+    const suggestions = [...(u?.dishes.length ? ['My usual'] : []), ...(wx ? [wx.chip] : []), ...ideas[slot]!].slice(0, 4);
+    const base = u?.dishes.length
       ? `Welcome back, ${user.name.split(' ')[0]}! Your usual from **${u.restaurant_name}** (${u.dishes[0]!.name})? Or tell me what you're craving.`
       : `Hi ${user.name.split(' ')[0]}! I'm Genie. Tell me what you'd like, e.g. "something spicy under ₹300 in 30 minutes". I'll stick to your ${user.diet} diet${user.allergens.length ? ` and avoid ${user.allergens.join(', ')}` : ''}.`;
-    return { text, suggestions, slot };
+    const text = wx ? `${base}\n\n${wx.line}` : base;
+    const w = weatherFor(user.city);
+    return { text, suggestions, slot, weather: w ? { city: w.city, temp_c: w.tempC, kind: w.kind, is_day: w.isDay } : null };
   }
 
   async handle(opts: { user: User; token: string; sessionId: string; message: string; emit: (e: GenieEvent) => void }): Promise<TurnMetrics> {
@@ -195,7 +200,20 @@ export class Genie {
     const say = (text: string) => {
       emit({ type: 'text', delta: text });
     };
+    // The web app draws the preview as a card; it also needs the allergies added in this chat.
+    const emitPreview = (p: any) => emit({ type: 'preview', preview: { ...p, session_allergens: [...state.sessionAllergens], session_jain: state.sessionJain } });
     const finish = () => {
+      // Alternatives offered this turn, with enough detail for the web app to draw dish cards.
+      if (state.suggestions.length) {
+        const ord = ['the first one', 'the second one', 'the third one'];
+        emit({
+          type: 'options',
+          options: state.suggestions.map((s, i) => {
+            const d = this.commerce.dishes.get(s.dish_id);
+            return { ...s, reply: ord[i] ?? s.name, veg_type: d?.veg_type, spice_level: d?.spice_level, rating: d?.rating, allergens: d?.allergens ?? [] };
+          }),
+        });
+      }
       metrics.latency_ms = Date.now() - started;
       metrics.cost_usd = Number(((metrics.tokens_in * config.llm.priceInPerM + metrics.tokens_out * config.llm.priceOutPerM) / 1e6).toFixed(6));
       metrics.awaiting_confirmation = !!state.pending;
@@ -207,6 +225,7 @@ export class Genie {
     if (!message) { say('Tell me what you would like to eat.'); return finish(); }
 
     // ---- 1. Confirmation gate (code, not prompt) --------------------------------
+    const waiting = state.pending;
     if (state.pending) {
       const pending = state.pending;
       if (isAffirmative(message)) {
@@ -235,7 +254,7 @@ export class Genie {
           const again = await call('preview_order');
           if (again.ok) {
             state.pending = { preview: again.data, stage: 'first' };
-            emit({ type: 'preview', preview: again.data });
+            emitPreview(again.data);
             say(`That preview ${res.error.code === 'CONFIRMATION_EXPIRED' ? 'expired' : 'is out of date'}, so here is a fresh one.${formatPreview(again.data, state, user)}`);
             return finish();
           }
@@ -246,7 +265,9 @@ export class Genie {
       // Anything that is not a "yes" voids the pending confirmation.
       state.pending = null;
       if (isNegative(message)) {
-        say("Okay, I haven't placed anything. Your cart is still there; tell me what to change, or say \"clear my cart\".");
+        // "cancel my order" here means the one on screen, never an earlier order that is already on its way.
+        const earlier = /\bcancel\b.*\border\b/i.test(message) ? this.commerce.listOrders(user, 1).find((o) => o.can_cancel) : undefined;
+        say(`Okay, I haven't placed anything. Your cart is still there; tell me what to change, or say "clear my cart".${earlier ? ` If you meant your earlier order from ${earlier.restaurant.name}, say "cancel my last order".` : ''}`);
         return finish();
       }
     }
@@ -271,7 +292,7 @@ export class Genie {
           const pr = await call('preview_order');
           if (pr.ok) {
             state.pending = { preview: pr.data, stage: 'first' };
-            emit({ type: 'preview', preview: pr.data });
+            emitPreview(pr.data);
             say(`📍 Got it: this order goes to **${where}**. Your saved address stays the same.${formatPreview(pr.data, state, user)}`);
           } else say(`I couldn't update the preview: ${pr.error.message}`);
         } else {
@@ -283,9 +304,11 @@ export class Genie {
 
     // ---- 2. Planner turn (no place_order available) -----------------------------
     const allergensBefore = state.sessionAllergens.length + (state.sessionJain ? 1 : 0);
+    let onlyAnswered = false;
     const ctx: TurnContext = {
       user, message, state, commerce: this.commerce, call, say,
       clarify: () => { metrics.asked_clarifying_question = true; },
+      informational: () => { onlyAnswered = true; },
       usage: (i, o) => { metrics.tokens_in += i; metrics.tokens_out += o; },
     };
     if (config.planner === 'llm') {
@@ -298,6 +321,14 @@ export class Genie {
       }
     } else {
       await this.rules.run(ctx);
+    }
+
+    // A question was answered and nothing changed: the preview that was waiting still stands.
+    // It needs its full confirmation again, including both yeses for a large order.
+    if (onlyAnswered && waiting && !cartChanged && !addressChanged) {
+      state.pending = { preview: waiting.preview, stage: 'first' };
+      say(`\n\nYour order from ${waiting.preview.restaurant.name} is still waiting. Reply **yes** to place it, or tell me what to change.`);
+      return finish();
     }
 
     // ---- 3a. New allergies from chat: re-check what is already in the cart -------
@@ -341,7 +372,7 @@ export class Genie {
       }
       if (preview) {
         state.pending = { preview, stage: 'first' };
-        emit({ type: 'preview', preview });
+        emitPreview(preview);
         if (config.planner === 'rules' || !/\byes\b/i.test(lastAssistantText(state))) say(formatPreview(preview, state, user));
       }
     }

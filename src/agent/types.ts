@@ -1,6 +1,7 @@
 import type { User } from '../auth.ts';
 import type { Commerce } from '../commerce.ts';
 import type { ToolOutcome } from './mcpClient.ts';
+import type { OrderConstraints } from './nlu.ts';
 
 export type GenieEvent =
   | { type: 'text'; delta: string }
@@ -8,6 +9,7 @@ export type GenieEvent =
   | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string; data?: unknown }
   | { type: 'cart'; cart: unknown }
   | { type: 'preview'; preview: unknown }
+  | { type: 'options'; options: unknown[] }
   | { type: 'order'; order: unknown }
   | { type: 'clarify' }
   | { type: 'error'; message: string }
@@ -25,7 +27,13 @@ export interface TurnMetrics {
   order_placed: string | null;
 }
 
-export interface Suggestion { dish_id: string; name: string; restaurant_name: string; price: number; quantity?: number }
+/** A dish Genie offered. Picking it adds the dish (and anything in `also`) to the cart. */
+export interface Suggestion {
+  dish_id: string; name: string; restaurant_name: string; price: number; quantity?: number;
+  replaces?: string;      // the cart line it takes the place of ("something else")
+  explicit?: boolean;     // from a menu: has to be named or numbered, a bare "yes" doesn't pick it
+  also?: { dish_id: string; quantity: number }[];
+}
 
 export interface SessionState {
   history: any[];               // LLM message history (OpenAI format)
@@ -34,6 +42,8 @@ export interface SessionState {
   sessionJain: boolean;         // user asked for Jain food in this chat
   suggestions: Suggestion[];    // last alternatives offered, so "the first one" works
   lastAddedDishId: string | null;
+  lastSearch: OrderConstraints | null;           // what the last dish was found with, for "something else"
+  restaurants: { id: string; name: string }[];   // the last restaurant list, so "the second one" opens its menu
   deliveryAddress: string | null; // "deliver to ..." for this conversation's orders; null = saved address
   updatedAt: number;
 }
@@ -47,5 +57,7 @@ export interface TurnContext {
   call: (name: string, args?: Record<string, unknown>) => Promise<ToolOutcome>;
   say: (text: string) => void;
   clarify: () => void;
+  /** This turn only answered a question: a preview that was waiting for a "yes" still stands. */
+  informational: () => void;
   usage: (tokensIn: number, tokensOut: number) => void;
 }
