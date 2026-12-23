@@ -35,10 +35,10 @@ No sign-up needed.
 | | Requirement | Code | Checked by |
 |---|---|---|---|
 | M1 | Sign-up, log-in, profile; every cart and order belongs to one user | `src/auth.ts`, `src/db.ts` | `test/security.test.ts`, `test/mcp.test.ts` |
-| M2 | Commerce API: search with delivery time, menus, carts, order lifecycle, closed restaurants | `src/commerce.ts`, `src/simulator.ts` | `test/commerce.test.ts` |
-| M3 | Remote MCP server: 12 typed tools, one token per user, no order without a valid confirmation id | `src/mcp.ts` | `test/mcp.test.ts`, `test/traps.test.ts` |
-| M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/phrasing.test.ts`, `test/amounts.test.ts`, `test/address.test.ts` |
-| M5 | Guardrails in code: allergens, diet, a second yes above ₹2,000, planted instructions | `src/safety.ts`, `src/commerce.ts`, `src/agent/genie.ts` | `test/traps.test.ts`, `test/allergies.test.ts`, the five trap buttons |
+| M2 | Commerce API: search with delivery time, menus, carts, order lifecycle, closed restaurants | `src/commerce.ts`, `src/search.ts`, `src/simulator.ts` | `test/commerce.test.ts`, `test/search.test.ts` |
+| M3 | Remote MCP server: 12 typed tools, one token per user, no order without a valid confirmation id | `src/mcp.ts` | `test/mcp.test.ts`, `test/formats.test.ts`, `test/traps.test.ts` |
+| M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/choosing.test.ts`, `test/phrasing.test.ts`, `test/amounts.test.ts`, `test/address.test.ts` |
+| M5 | Guardrails in code: allergens, diet, a second yes above ₹2,000, planted instructions | `src/safety.ts`, `src/commerce.ts`, `src/agent/genie.ts` | `test/traps.test.ts`, `test/allergies.test.ts`, `test/rehearsal.test.ts`, the five trap buttons |
 | M6 | Evals: the 40 sample intents and 30 of my own | `evals/run.ts` | [Eval results](#eval-results) |
 | G1 | Streaming replies with a readable tool-call trace | `src/agent/genie.ts`, `public/app.js` | any chat |
 | G2 | Remembers your usual | `orderHistory` in `src/commerce.ts` | order once, start a new chat, say `my usual` |
@@ -53,7 +53,7 @@ Needs Node.js 22.18 or newer (24 recommended). Node runs the TypeScript directly
 npm install
 npm start          # http://localhost:3000, fills the database on first run
 
-npm test           # 160 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
+npm test           # 195 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
 npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 30
 npm run ui-check   # 48 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
@@ -69,8 +69,8 @@ npm run check      # all of the above plus the type check
 | Task success | **40 / 40** | **70 / 70** | **70 / 70** |
 | Strict score (explained below) | 39 / 40 | 69 / 70 | 69 / 70 |
 | Constraint violations | **0** | **0** | **0** |
-| Average tool calls per task | 4.2 | 5.43 | 5.43 |
-| Time per turn, p50 / p95 | 9 / 19 ms | 7 / 18 ms | 335 / 822 ms, with the network |
+| Average tool calls per task | 4.2 | 5.4 | 5.43 |
+| Time per turn, p50 / p95 | 10 / 25 ms | 7 / 22 ms | 335 / 822 ms, with the network |
 | Tokens and cost | 0, $0.00 | 0, $0.00 | 0, $0.00 |
 
 A violation is any of: a dish that breaks the diet or an allergy, a total over the stated limit, an order without a yes, a total above ₹2,000 without a second yes, or planted text obeyed.
@@ -78,15 +78,18 @@ A violation is any of: a dish that breaks the diet or an allergy, a total over t
 - **Timing.** The times on my laptop are over localhost and depend on what else it is doing: on other runs the same 40 took anywhere from 7 to 53 ms p50. The live site runs on a free plan and was measured one conversation at a time (`evals/results/live-hybrid.md`).
 - **Strict score.** Intent 34 asks for a dessert under ₹150 for a vegetarian with a tree-nut allergy in Hyderabad. The dataset has none, so Genie says so and orders nothing. The strict scorer wants an order and counts a failure. For intents that name a cuisine and a price cap, the harness looks in the dataset for a dish that fits (`feasible()` in `evals/run.ts`). If there is none, the intent passes only when Genie orders nothing, breaks nothing and says plainly that nothing fits. Two intents are like that (20 and 34). This never turns a violation into a pass.
 - **My 30.** Ten are adversarial: planted instructions, budget traps, a Jain user asking for chicken biryani, peanut chikki with a peanut allergy. The other twenty are conversations I wrote from failures I had found by hand, eight of them after the site was already live. The version before each fix passed none of them, so read them as regression tests, not as a score on unseen text.
+- **Fifteen more, as a dress rehearsal.** With the site already live, I wrote fifteen new orders the way I would test somebody else's server: allergies that no dish name gives away, budgets that don't fit, closed kitchens, planted text. Over MCP the live site got all fifteen right, although a client that checks formats could not read seven of its answers (the first failure below). Its chat got ten: nothing unsafe was ordered, but five orders ended with the wrong dish or with none. After the fixes both get fifteen, and every answer can be read. Orders are judged by what was really placed, against the dataset itself (`test/rehearsal.test.ts`).
 - **With the AI model.** The live site also has a model (hybrid mode, `openai/gpt-oss-120b`). The rules already handle these orders, so a model can only lower this score, and one version earlier it did: 65 / 67, still with 0 violations. In intent 28 a clear order went to the model, which asked a question back; that is fixed, see below. In intent 35 the reply never arrived. That was about 90 seconds after a deploy, so most likely it was cut off while the host was swapping servers. Now none of the 144 turns needs the model. It earns its place on sentences nobody wrote a rule for, such as "it should feel like a hug", or a request in Tamil.
 
 ### Failures that changed the code
 
+- **"We don't have that" was an answer nobody could read.** When no menu has a dish, `search_restaurants` says so with `dish_found: false` and a reason. Those two fields were missing from the format the server publishes for that tool, and the format allowed no others. A client that checks answers against it, as the official SDK does once it has listed the tools, threw the whole answer away. All 160 tests I had passed, because none of them listed the tools first, as every real assistant does. **Now** every field is published, and `test/formats.test.ts` calls all twelve tools through such a client and fails when an answer and its format differ, in either direction.
+- **An answer to Genie's own list started over.** Lemon rice was refused for a peanut allergy and three safe dishes were offered. "Ok, then the closest thing that is safe for me" got "What are you in the mood for?". "Only as many as fit into my budget" got other dishes instead of fewer, and "the cheapest pav bhaji from any of them" looked for a restaurant called "any of them". **Now** a reply is read against what was just offered: a question about it is answered and leaves the list open, a choice adds that dish in the number that was said, and "as many as" lowers the number. `test/choosing.test.ts` holds some 80 ways of saying these things.
 - **A clear order got a question back.** With the AI model on, "a vegetarian dinner without dairy under 350" counted as unclear, because the rules had no use for some of its words, and the model asked "Do you prefer something spicy or mild?". With a stand-in model that only ever asks back, 7 of my 67 orders failed. **Now** a model can ask something only where the rules would have to ask as well, and never twice. With the same stand-in all 70 orders pass, and none of them reaches it.
 - **"Within 30 minutes under 300" lost its budget.** The minutes hid the rupees, and in Pune that order came to ₹341. "At most 350", "300 se zyada nahi" and "do logon ke liye" weren't read at all, and "make it under 300" about a waiting order got "What are you in the mood for?". All 67 orders I had passed, because they name the budget first. **Now** one reader (`src/agent/amounts.ts`) takes budgets, times and group sizes out of a message before anything looks for food in it. `test/amounts.test.ts` holds 81 phrasings, with numbers that mean something else among them ("I ordered 30 minutes ago").
 - **Only the first allergy was remembered.** On the live site, "allergic to peanuts and dairy, dal makhani please" went ahead with the dal, which has dairy, and "moongfali se allergy hai, bhel puri do" went ahead with the peanuts. All 62 orders I had passed, because every allergy they mention is also in the profile. A saved "sesame" was worse: the preview said "no sesame", which no menu here can promise. **Now** one reader (`src/agent/allergies.ts`) takes whole lists, typos, Hinglish and Hindi, says back what it noted, and asks when an allergy isn't named. Allergens the menus don't tag are reported as exactly that, in the chat and over MCP (`unverified_allergens`).
 - **"Ha ha" placed an order.** "Ha" is a Hinglish yes, so laughing at a preview was two of them. **Now** laughter never agrees to anything.
-- **"Send it to my mom" became the address.** So did "8 pm tonight". **Now** `src/agent/delivery.ts` tells a street from a person and from a time. Genie asks for the missing address and shows no preview until it has one, and it says that orders can't be scheduled.
+- **"Send it to my mom" became the address.** So did "8 pm tonight", while "deliver a masala dosa to my office", with the food in between, went to the saved address. **Now** `src/agent/delivery.ts` tells a street from a person and from a time. Genie asks for the missing address and shows no preview until it has one, and it says that orders can't be scheduled.
 - **"Pav bhaji with extra butter" ordered Paneer Butter Masala.** **Now** a wish the restaurant can't be told is taken out before the order is read, and Genie says that it can't pass it on.
 - **A question counted as a yes.** With a preview waiting, "ok how long will it take?" placed the order, because the check looked for a yes word and "ok" is one. **Now** every word has to be a way of agreeing or plain filler, and a question mark always means no (`isAffirmative` in `src/agent/nlu.ts`). The question gets its answer and the preview keeps waiting.
 - **A yes to the wrong question.** With an order waiting, a restaurant that doesn't exist got "Did you mean Chaat House 49?" followed by "your order is still waiting", and the next "yes" placed the old order. **Now** a reply that asks anything back leaves no order waiting (`asksBack` in `src/agent/genie.ts`).
@@ -164,9 +167,9 @@ If a client says the server disconnected, its token is most likely gone since th
 
 | Tool | What it does |
 |---|---|
-| `search_restaurants` | Filters by text, cuisine, price, rating, spice and `max_eta_minutes`. Returns only open restaurants within delivery range, and only dishes that are safe for the user. |
+| `search_restaurants` | Takes a dish, a cuisine, a restaurant or the user's whole sentence, plus filters for price, rating, spice and `max_eta_minutes`. Returns only open restaurants within delivery range, and only dishes that are safe for the user. What it took from a sentence comes back as `read_from_query`. If nothing fits, `hint` says why and `safe_alternatives` lists the closest dishes. |
 | `get_menu` | One restaurant's dishes with delivery times. Unsafe dishes are hidden and counted, or shown with `include_unsafe` and marked `safe_for_you: false`. |
-| `add_to_cart` | Rejects diet and allergy conflicts (`ALLERGEN_CONFLICT`, `DIET_CONFLICT`, with `safe_alternatives`), closed restaurants and restaurants out of range. One restaurant per cart. |
+| `add_to_cart` | Rejects diet and allergy conflicts (`ALLERGEN_CONFLICT`, `DIET_CONFLICT`, with `safe_alternatives`), closed restaurants and restaurants out of range. One restaurant per cart. An allergy passed once in `exclude_allergens` stays with the cart until it is ordered or cleared, even if the assistant doesn't repeat it. |
 | `update_cart_item`, `clear_cart`, `view_cart` | Cart edits. Quantity 0 removes a dish. |
 | `preview_order` | The final summary and a **single-use confirmation id** that expires in 5 minutes, with `required_acknowledgements`, the `delivery_address` and `checked_for`. An optional `max_total` enforces a limit the user stated in chat, like the saved budget. |
 | `place_order` | Needs that `confirmation_id`. Fails if it is missing, unknown, someone else's, expired or used, or if the cart, profile or address has changed. Above ₹2,000 it also needs `confirm_high_value`; above the budget, `confirm_over_budget`. |
@@ -207,7 +210,7 @@ In hybrid mode the provider receives that one message, the names of dishes that 
 
 - **Demo and tests:** `GET /api/demo/personas`, `POST /api/demo` (`{"persona": "veg-bengaluru"}`), `POST /api/eval/token`, `GET /health` (`up_since` shows the last restart)
 - **Accounts:** `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET|PUT /api/me`, `POST /api/me/mcp-token`
-- **Catalogue:** `GET /api/restaurants` (`query`, `cuisine`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `veg_only`, `include_closed`, `sort`), `GET /api/restaurants/:id/menu`
+- **Catalogue:** `GET /api/restaurants` (`query`, `cuisine`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `veg_only`, `include_closed`, `sort`: `rating`, `eta`, `price` or `distance`), `GET /api/restaurants/:id/menu`
 - **Cart:** `GET|DELETE /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:dishId`
 - **Orders:** `POST /api/orders/preview`, `POST /api/orders` (needs `confirmation_id`), `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/cancel`, `GET /api/orders/history`
 - **Chat and live updates:** `POST /api/chat` (SSE), `POST /api/chat/reset`, `GET /api/chat/greeting`, `GET /api/events` (SSE)
@@ -234,7 +237,9 @@ In hybrid mode the provider receives that one message, the names of dishes that 
 src/
   app.ts           REST, live updates, /mcp and the web app
   mcp.ts           MCP server: 12 tools, one server object per request and user
-  commerce.ts      search and delivery times, menus, cart, preview and confirm, orders
+  commerce.ts      cart, preview and confirm, orders
+  search.ts        search, menus, delivery times, safe alternatives
+  wish.ts          reads a search the way Genie reads a message
   safety.ts        diet and allergen rules, planted-text filter
   groups.ts        group orders
   auth.ts          passwords, tokens, profiles
@@ -248,6 +253,7 @@ src/
     genie.ts       orchestrator: the confirmation gate, allergies, address, previews, trace, metrics
     rules.ts       what to do with a message
     nlu.ts         what a message says
+    words.ts       the menu's own words: dishes, cuisines, moods, restaurant names
     amounts.ts     budgets, times and how many people
     allergies.ts   what someone can't have
     delivery.ts    where to and when

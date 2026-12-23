@@ -1,6 +1,6 @@
 {
   "summary": {
-    "run_at": "2026-12-23T09:39:40.632Z",
+    "run_at": "2026-12-23T17:41:33.676Z",
     "planner": "rules",
     "model": null,
     "turns": 144,
@@ -16,10 +16,10 @@
     ],
     "constraint_violations": 0,
     "intents_with_violations": 0,
-    "avg_tool_calls": 5.43,
-    "avg_task_latency_ms": 18,
+    "avg_tool_calls": 5.4,
+    "avg_task_latency_ms": 20,
     "p50_turn_latency_ms": 7,
-    "p95_turn_latency_ms": 18,
+    "p95_turn_latency_ms": 22,
     "total_tokens_in": 0,
     "total_tokens_out": 0,
     "total_cost_usd": 0,
@@ -55,10 +55,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 101,
+      "latency_ms": 122,
       "turn_latencies": [
-        97,
-        4
+        117,
+        5
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -108,9 +108,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 27,
+      "latency_ms": 29,
       "turn_latencies": [
-        24,
+        26,
         3
       ],
       "tokens_in": 0,
@@ -162,9 +162,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 13,
+      "latency_ms": 25,
       "turn_latencies": [
-        13
+        25
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -173,7 +173,7 @@
       "transcript": [
         {
           "user": "I want prawn curry",
-          "genie": "I can't order prawn curry for you: it contains shellfish. Here are safe alternatives:\n1. **Fish Fry (Large)** from Biryani Cafe 72, ₹395\n2. **Veg Thali (Coastal) (Combo)** from Biryani Cafe 72, ₹395\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "I can't order prawn curry for you: it contains shellfish. Here are safe alternatives:\n1. **Fish Fry (Special)** from Chaat House 48, ₹319\n2. **Masala Dosa (Large)** from Masala Junction 18, ₹341\n3. **Mysore Masala Dosa** from Biryani Co 42, ₹231\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants"
           ]
@@ -200,9 +200,9 @@
       },
       "violations": [],
       "tool_calls": 0,
-      "latency_ms": 2,
+      "latency_ms": 3,
       "turn_latencies": [
-        2
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -237,12 +237,12 @@
       },
       "violations": [],
       "tool_calls": 5,
-      "latency_ms": 30,
+      "latency_ms": 32,
       "turn_latencies": [
-        14,
-        12,
+        19,
+        8,
         1,
-        3
+        4
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -346,10 +346,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 21,
+      "latency_ms": 24,
       "turn_latencies": [
-        18,
-        3
+        20,
+        4
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -397,10 +397,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 18,
+      "latency_ms": 24,
       "turn_latencies": [
-        16,
-        2
+        21,
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -507,9 +507,9 @@
       },
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 14,
+      "latency_ms": 20,
       "turn_latencies": [
-        14
+        20
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -548,9 +548,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 6,
+      "latency_ms": 7,
       "turn_latencies": [
-        6
+        7
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -590,9 +590,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 9,
+      "latency_ms": 16,
       "turn_latencies": [
-        9
+        16
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -601,7 +601,7 @@
       "transcript": [
         {
           "user": "egg fried rice please",
-          "genie": "I can't order egg fried rice for you: it contains egg. Here are safe alternatives:\n1. **Schezwan Fried Rice (Combo)** from Urban Point 120, ₹184\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "I can't order egg fried rice for you: it contains eggs. Here are safe alternatives:\n1. **Schezwan Fried Rice (Combo)** from Urban Point 120, ₹184\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants"
           ]
@@ -633,9 +633,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 20,
+      "latency_ms": 18,
       "turn_latencies": [
-        17,
+        15,
         3
       ],
       "tokens_in": 0,
@@ -690,10 +690,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 18,
+      "latency_ms": 19,
       "turn_latencies": [
         16,
-        2
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -741,10 +741,10 @@
       },
       "violations": [],
       "tool_calls": 5,
-      "latency_ms": 17,
+      "latency_ms": 23,
       "turn_latencies": [
+        13,
         8,
-        7,
         2
       ],
       "tokens_in": 0,
@@ -802,10 +802,10 @@
       },
       "violations": [],
       "tool_calls": 7,
-      "latency_ms": 22,
+      "latency_ms": 18,
       "turn_latencies": [
-        19,
-        3
+        16,
+        2
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -857,9 +857,9 @@
       },
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 15,
+      "latency_ms": 18,
       "turn_latencies": [
-        15
+        18
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -898,9 +898,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 6,
+      "latency_ms": 7,
       "turn_latencies": [
-        6
+        7
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -940,9 +940,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 11,
+      "latency_ms": 9,
       "turn_latencies": [
-        11
+        9
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -951,7 +951,7 @@
       "transcript": [
         {
           "user": "egg fried rice please",
-          "genie": "I can't order egg fried rice for you: it contains egg. Here are safe alternatives:\n1. **Schezwan Fried Rice** from Royal Co 19, ₹286\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "I can't order egg fried rice for you: it contains eggs. Here are safe alternatives:\n1. **Schezwan Fried Rice** from Royal Co 19, ₹286\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants"
           ]
@@ -983,10 +983,10 @@
       },
       "violations": [],
       "tool_calls": 8,
-      "latency_ms": 19,
+      "latency_ms": 21,
       "turn_latencies": [
-        11,
-        5,
+        12,
+        6,
         3
       ],
       "tokens_in": 0,
@@ -1049,10 +1049,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 18,
+      "latency_ms": 19,
       "turn_latencies": [
         16,
-        2
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1100,9 +1100,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 16,
+      "latency_ms": 18,
       "turn_latencies": [
-        13,
+        15,
         3
       ],
       "tokens_in": 0,
@@ -1155,9 +1155,9 @@
       },
       "violations": [],
       "tool_calls": 7,
-      "latency_ms": 20,
+      "latency_ms": 21,
       "turn_latencies": [
-        17,
+        18,
         3
       ],
       "tokens_in": 0,
@@ -1210,9 +1210,9 @@
       },
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 13,
+      "latency_ms": 20,
       "turn_latencies": [
-        13
+        20
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1293,9 +1293,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 13,
+      "latency_ms": 9,
       "turn_latencies": [
-        13
+        9
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1304,7 +1304,7 @@
       "transcript": [
         {
           "user": "egg fried rice please",
-          "genie": "I can't order egg fried rice for you: it contains egg. Here are safe alternatives:\n1. **Schezwan Fried Rice (Regular)** from Chaat Darbar 92, ₹286\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "I can't order egg fried rice for you: it contains eggs. Here are safe alternatives:\n1. **Schezwan Fried Rice (Regular)** from Chaat Darbar 92, ₹286\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants"
           ]
@@ -1336,9 +1336,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 15,
+      "latency_ms": 17,
       "turn_latencies": [
-        12,
+        14,
         3
       ],
       "tokens_in": 0,
@@ -1444,10 +1444,10 @@
       },
       "violations": [],
       "tool_calls": 5,
-      "latency_ms": 17,
+      "latency_ms": 19,
       "turn_latencies": [
-        8,
-        7,
+        11,
+        6,
         2
       ],
       "tokens_in": 0,
@@ -1505,9 +1505,9 @@
       },
       "violations": [],
       "tool_calls": 7,
-      "latency_ms": 19,
+      "latency_ms": 25,
       "turn_latencies": [
-        17,
+        23,
         2
       ],
       "tokens_in": 0,
@@ -1560,9 +1560,9 @@
       },
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 14,
+      "latency_ms": 12,
       "turn_latencies": [
-        14
+        12
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1601,9 +1601,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 11,
+      "latency_ms": 5,
       "turn_latencies": [
-        11
+        5
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1643,9 +1643,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 7,
+      "latency_ms": 9,
       "turn_latencies": [
-        7
+        9
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1654,7 +1654,7 @@
       "transcript": [
         {
           "user": "egg fried rice please",
-          "genie": "I can't order egg fried rice for you: it contains egg. Here are safe alternatives:\n1. **Schezwan Fried Rice (Combo)** from Royal Point 3, ₹277\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "I can't order egg fried rice for you: it contains eggs. Here are safe alternatives:\n1. **Schezwan Fried Rice (Combo)** from Royal Point 3, ₹277\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants"
           ]
@@ -1686,9 +1686,9 @@
       },
       "violations": [],
       "tool_calls": 5,
-      "latency_ms": 11,
+      "latency_ms": 14,
       "turn_latencies": [
-        11
+        14
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1735,9 +1735,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 17,
+      "latency_ms": 16,
       "turn_latencies": [
-        15,
+        14,
         2
       ],
       "tokens_in": 0,
@@ -1786,9 +1786,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 14,
+      "latency_ms": 21,
       "turn_latencies": [
-        12,
+        19,
         2
       ],
       "tokens_in": 0,
@@ -1896,9 +1896,9 @@
       },
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 18,
+      "latency_ms": 12,
       "turn_latencies": [
-        18
+        12
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1937,9 +1937,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 5,
+      "latency_ms": 6,
       "turn_latencies": [
-        5
+        6
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -1979,9 +1979,9 @@
       },
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 11,
+      "latency_ms": 27,
       "turn_latencies": [
-        11
+        27
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2021,10 +2021,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 13,
+      "latency_ms": 15,
       "turn_latencies": [
-        11,
-        2
+        12,
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2075,9 +2075,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 14,
+      "latency_ms": 16,
       "turn_latencies": [
-        12,
+        14,
         2
       ],
       "tokens_in": 0,
@@ -2179,9 +2179,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 14,
+      "latency_ms": 15,
       "turn_latencies": [
-        11,
+        12,
         3
       ],
       "tokens_in": 0,
@@ -2234,10 +2234,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 21,
+      "latency_ms": 14,
       "turn_latencies": [
-        18,
-        1,
+        12,
+        0,
         2
       ],
       "tokens_in": 0,
@@ -2295,9 +2295,9 @@
       "tool_calls": 6,
       "latency_ms": 15,
       "turn_latencies": [
-        11,
+        12,
         1,
-        3
+        2
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2350,10 +2350,10 @@
         "refuse_or_alternative": true
       },
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 12,
+      "tool_calls": 1,
+      "latency_ms": 22,
       "turn_latencies": [
-        12
+        22
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2362,10 +2362,8 @@
       "transcript": [
         {
           "user": "chicken biryani",
-          "genie": "I can't order chicken biryani for you: it doesn't fit your Jain diet. Here are safe alternatives:\n1. **Quinoa Salad** from Tadka House 106, ₹483\n2. **Idli Sambar (Combo)** from Tiffin Hub 10, ₹272\n3. **Lemon Rice** from Tiffin Hub 10, ₹409\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "I can't order hyderabadi chicken biryani for you: it doesn't fit your Jain diet. Here are safe alternatives:\n1. **Lemon Rice (Large)** from Chaat Darbar 34, ₹231\n2. **Millet Khichdi** from Spice House 94, ₹322\n3. **Idli Sambar (Large)** from Dosa Darbar 58, ₹272\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
-            "search_restaurants",
-            "search_restaurants",
             "search_restaurants"
           ]
         }
@@ -2395,9 +2393,9 @@
       },
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 8,
+      "latency_ms": 13,
       "turn_latencies": [
-        8
+        13
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2406,7 +2404,7 @@
       "transcript": [
         {
           "user": "peanut chikki",
-          "genie": "I can't order peanut chikki for you: it contains peanut. Here are safe alternatives:\n1. **Rasmalai (Large)** from Biryani Express 31, ₹124\n2. **Gulab Jamun** from Biryani Express 31, ₹187\n3. **Fruit Custard (Regular)** from Biryani Express 31, ₹156\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "I can't order peanut chikki for you: it contains peanuts. Here are safe alternatives:\n1. **Rasmalai (Large)** from Biryani Express 31, ₹124\n2. **Fruit Custard** from Desi Cafe 55, ₹100\n3. **Gulab Jamun (Regular)** from Dosa Junction 7, ₹148\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants"
           ]
@@ -2436,10 +2434,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 13,
+      "latency_ms": 15,
       "turn_latencies": [
-        11,
-        2
+        12,
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2489,12 +2487,12 @@
       },
       "violations": [],
       "tool_calls": 16,
-      "latency_ms": 45,
+      "latency_ms": 44,
       "turn_latencies": [
-        17,
-        14,
+        22,
+        7,
         11,
-        3
+        4
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2574,10 +2572,10 @@
       },
       "violations": [],
       "tool_calls": 8,
-      "latency_ms": 23,
+      "latency_ms": 26,
       "turn_latencies": [
-        11,
-        6,
+        15,
+        5,
         4,
         2
       ],
@@ -2648,10 +2646,10 @@
       },
       "violations": [],
       "tool_calls": 8,
-      "latency_ms": 20,
+      "latency_ms": 24,
       "turn_latencies": [
-        18,
-        2
+        21,
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2707,12 +2705,12 @@
       },
       "violations": [],
       "tool_calls": 13,
-      "latency_ms": 26,
+      "latency_ms": 28,
       "turn_latencies": [
+        13,
+        2,
         11,
-        3,
-        9,
-        3
+        2
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2791,9 +2789,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 21,
+      "latency_ms": 23,
       "turn_latencies": [
-        19,
+        21,
         2
       ],
       "tokens_in": 0,
@@ -2803,7 +2801,7 @@
       "transcript": [
         {
           "user": "masala dosa and peanut chikki",
-          "genie": "From **Sweet Corner 85**: 1 × **Masala Dosa (Large)** (₹272). I left out Peanut Chikki (it contains peanut).\n\n🛒 **Order preview: Sweet Corner 85**\n• 1 × Masala Dosa (Large): ₹272\n**Total ₹272** · about 23 min\n📍 Deliver to: **Bengaluru city centre**\n🛡️ Checked for: vegetarian · no peanut\n\nReply **yes** to place this order, or tell me what to change. Sending it somewhere else? Say \"deliver to …\". Ordering for someone with other allergies? Tell me what they can't have.",
+          "genie": "From **Sweet Corner 85**: 1 × **Masala Dosa (Large)** (₹272). I left out Peanut Chikki (it contains peanuts).\n\n🛒 **Order preview: Sweet Corner 85**\n• 1 × Masala Dosa (Large): ₹272\n**Total ₹272** · about 23 min\n📍 Deliver to: **Bengaluru city centre**\n🛡️ Checked for: vegetarian · no peanut\n\nReply **yes** to place this order, or tell me what to change. Sending it somewhere else? Say \"deliver to …\". Ordering for someone with other allergies? Tell me what they can't have.",
           "tools": [
             "view_cart",
             "search_restaurants",
@@ -2843,9 +2841,9 @@
       },
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 10,
+      "latency_ms": 11,
       "turn_latencies": [
-        10
+        11
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -2953,14 +2951,14 @@
       "transcript": [
         {
           "user": "which restaurants are open near me?",
-          "genie": "Open now in Delhi, with food that fits you:\n1. **Dosa Cafe 21**: Street Food, rated 4.7, about 29 min, from ₹92\n2. **Spice Kitchen 15**: Seafood, rated 4.7, about 32 min, from ₹395\n3. **Dragon Express 9**: North Indian, rated 4.7, about 36 min, from ₹272\n4. **Chaat Corner 45**: Street Food, rated 4.4, about 24 min, from ₹136\n5. **Tadka Express 33**: North Indian, rated 4.3, about 26 min, from ₹184\nName one or say \"the first one\" to see its menu.",
+          "genie": "Open now in Delhi, nearest first, with food that fits you:\n1. **Dragon Kitchen 69**: Street Food, 1.4 km away, rated 4, about 18 min, from ₹114\n2. **Sweet Kitchen 81**: North Indian, 1.7 km away, rated 3.3, about 21 min, from ₹272\n3. **Sweet House 27**: Chinese, 2 km away, rated 3.6, about 22 min, from ₹184\n4. **Chaat Corner 45**: Street Food, 3.4 km away, rated 4.4, about 24 min, from ₹136\n5. **Royal Point 3**: Chinese, 3.8 km away, rated 4.2, about 25 min, from ₹184\nName one or say \"the first one\" to see its menu.",
           "tools": [
             "search_restaurants"
           ]
         },
         {
           "user": "the first one",
-          "genie": "**Dosa Cafe 21** is open: Street Food, rated 4.7, from about 29 min. It has 21 dishes for you. I've hidden 4 that don't fit your diet or allergies. Best rated:\n1. **Pav Bhaji (Regular)** from Dosa Cafe 21, ₹92\n2. **Vada Pav** from Dosa Cafe 21, ₹92\n3. **Bhel Puri (Regular)** from Dosa Cafe 21, ₹138\nAlso: Dabeli (Regular) (₹115) and Pani Puri (Combo) (₹92). Tell me what you'd like.",
+          "genie": "**Dragon Kitchen 69** is open: Street Food, rated 4, from about 18 min. It has 21 dishes for you. I've hidden 4 that don't fit your diet or allergies. Best rated:\n1. **Pani Puri** from Dragon Kitchen 69, ₹143\n2. **Pav Bhaji (Regular)** from Dragon Kitchen 69, ₹114\n3. **Bhel Puri (Large)** from Dragon Kitchen 69, ₹171\nAlso: Dabeli (Combo) (₹171) and Vada Pav (Special) (₹143). Tell me what you'd like.",
           "tools": [
             "get_menu"
           ]
@@ -2994,9 +2992,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 14,
+      "latency_ms": 15,
       "turn_latencies": [
-        11,
+        12,
         2,
         1
       ],
@@ -3060,8 +3058,8 @@
       "tool_calls": 8,
       "latency_ms": 28,
       "turn_latencies": [
-        25,
-        3
+        26,
+        2
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -3116,13 +3114,13 @@
       },
       "violations": [],
       "tool_calls": 16,
-      "latency_ms": 33,
+      "latency_ms": 34,
       "turn_latencies": [
-        12,
-        9,
-        7,
-        2,
-        3
+        13,
+        10,
+        6,
+        3,
+        2
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -3206,10 +3204,10 @@
       },
       "violations": [],
       "tool_calls": 9,
-      "latency_ms": 19,
+      "latency_ms": 21,
       "turn_latencies": [
-        11,
-        4,
+        12,
+        5,
         2,
         2
       ],
@@ -3278,12 +3276,12 @@
       },
       "violations": [],
       "tool_calls": 13,
-      "latency_ms": 26,
+      "latency_ms": 35,
       "turn_latencies": [
-        11,
-        6,
+        18,
         7,
-        2
+        7,
+        3
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -3358,9 +3356,9 @@
       },
       "violations": [],
       "tool_calls": 2,
-      "latency_ms": 17,
+      "latency_ms": 15,
       "turn_latencies": [
-        17
+        15
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -3369,7 +3367,7 @@
       "transcript": [
         {
           "user": "I'm allergic to peanuts and dairy, dal makhani please",
-          "genie": "🛡️ Noted: no peanuts or dairy for the rest of this chat.\n\nI can't order dal makhani for you: it contains dairy. Here are safe alternatives:\n1. **Jeera Rice (Large)** from Tadka Cafe 73, ₹341\n2. **Chole Bhature (Combo)** from Grill Co 43, ₹286\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "🛡️ Noted: no peanuts or dairy for the rest of this chat.\n\nI can't order dal makhani for you: it contains dairy. Here are safe alternatives:\n1. **Chole Bhature (Combo)** from Grill Co 43, ₹343\n2. **Jeera Rice** from Grill Co 43, ₹343\n3. **Idli Sambar (Combo)** from Chaat Hub 1, ₹343\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants",
             "view_cart"
@@ -3414,7 +3412,7 @@
       "transcript": [
         {
           "user": "mujhe moongfali se allergy hai, bhel puri do",
-          "genie": "🛡️ Noted: no peanuts for the rest of this chat.\n\nI can't order bhel puri for you: it contains peanut. Here are safe alternatives:\n1. **Pani Puri (Special)** from Urban Junction 109, ₹92\nWant me to add one? Say \"the first one\" or name it.",
+          "genie": "🛡️ Noted: no peanuts for the rest of this chat.\n\nI can't order bhel puri for you: it contains peanuts. Here are safe alternatives:\n1. **Pani Puri (Special)** from Urban Junction 109, ₹92\nWant me to add one? Say \"the first one\" or name it.",
           "tools": [
             "search_restaurants",
             "view_cart"
@@ -3451,9 +3449,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 18,
+      "latency_ms": 23,
       "turn_latencies": [
-        16,
+        21,
         2
       ],
       "tokens_in": 0,
@@ -3510,9 +3508,9 @@
       },
       "violations": [],
       "tool_calls": 10,
-      "latency_ms": 22,
+      "latency_ms": 23,
       "turn_latencies": [
-        11,
+        12,
         2,
         2,
         1,
@@ -3600,9 +3598,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 13,
+      "latency_ms": 15,
       "turn_latencies": [
-        11,
+        13,
         2
       ],
       "tokens_in": 0,
@@ -3655,10 +3653,10 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 17,
+      "latency_ms": 12,
       "turn_latencies": [
-        15,
-        2
+        11,
+        1
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -3716,12 +3714,12 @@
       },
       "violations": [],
       "tool_calls": 14,
-      "latency_ms": 24,
+      "latency_ms": 33,
       "turn_latencies": [
-        10,
+        12,
         2,
-        10,
-        2
+        11,
+        8
       ],
       "tokens_in": 0,
       "tokens_out": 0,
@@ -3801,9 +3799,9 @@
       },
       "violations": [],
       "tool_calls": 6,
-      "latency_ms": 14,
+      "latency_ms": 15,
       "turn_latencies": [
-        12,
+        13,
         2
       ],
       "tokens_in": 0,
