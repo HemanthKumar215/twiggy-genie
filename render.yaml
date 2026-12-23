@@ -1,7 +1,7 @@
 # Render Blueprint: New > Blueprint > pick this repo. No values need to be filled in.
 # Genie reaches its own /mcp at http://127.0.0.1:$PORT by default.
-# Optional, later: add LLM_API_KEY (Groq or any OpenAI-compatible provider) under Environment. The rules keep
-# reading every message first; the model is asked only about the ones they can't place.
+# Optional: LLM_API_KEY (Groq or any OpenAI-compatible provider). Set it in the dashboard under Environment, never
+# here. The rules keep reading every message first; the model is asked only about the ones they can't place.
 services:
   - type: web
     name: twiggy-genie

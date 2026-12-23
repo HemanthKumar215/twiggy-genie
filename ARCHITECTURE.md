@@ -37,10 +37,11 @@ Every cart, confirmation and order query filters by the authenticated `user_id`.
 
 ## Chat-time address and allergies
 
-The orchestrator (`genie.ts`), not the planner, handles both:
+The orchestrator (`genie.ts`), not the planner, handles both, before any planner sees the message:
 
-- **"deliver to …"**: `extractAddress` in `nlu.ts` pulls the address out of the message and keeps the rest, so "masala dosa, deliver to 12 Church Street" still orders the dosa. The address is stored in the conversation and added to every `preview_order` call.
-- **"my friend can't have gluten"**: the allergy joins the conversation's allergens, which are forwarded on every search and add. Dishes already in the cart are re-checked with `dishViolations`, and conflicting ones are removed before the next preview.
+- **"deliver to …"**: `extractAddress` in `delivery.ts` pulls the address out of the message and keeps the rest, so "masala dosa, deliver to 12 Church Street" still orders the dosa. The address is stored in the conversation and added to every `preview_order` call. It tells a street from a person: after "send it to my mom" Genie asks where that is, and shows no preview until it knows, so there is nothing a "yes" could send to the wrong place. `extractTime` finds "at 8 pm" or "for tomorrow", and Genie says that orders go out at once.
+- **"I'm allergic to peanuts and milk", "my friend can't have gluten", "moongfali se allergy hai"**: `cannotHave` in `allergies.ts` reads whole lists, typos, Hinglish and Hindi script, and errs on the safe side ("nuts" is peanut and tree nut, "seafood" is shellfish and fish). Genie says back what it noted. The allergies join the conversation's, which are forwarded on every search and add. Dishes already in the cart are re-checked with `dishViolations`, and conflicting ones are removed before the next preview. "I have a food allergy" gets a question before anything is added.
+- **Allergens the menus don't tag.** The dataset tags seven. For any other, only the obvious dishes can be left out (no dosa for a rice allergy), and nobody can promise the rest. So the preview and the MCP tools never list it as checked: it comes back as `unverified_allergens`, with the advice to ask the restaurant.
 - **No stale "yes"**: when a turn offers alternatives, no preview is left waiting for "yes", so a "yes" picks the alternative instead of placing the old cart.
 
 ## Group orders
@@ -68,7 +69,7 @@ While a preview waits, a question is answered and the preview keeps waiting, sti
 
 ## How Genie decides to ask or act
 
-Every message gets one of four answers:
+Every message gets one of five answers:
 
 | The message | Genie | Examples |
 |---|---|---|
@@ -76,6 +77,7 @@ Every message gets one of four answers:
 | Is a question | **Answers.** The cart doesn't change. | "is it Jain?", "ok how long will it take?", "which restaurants are open?" |
 | Gives nothing to go on | **Asks one question.** What was said before still counts after the answer. | "something nice"; "make it two" with an empty cart; "Spice House 7" → "did you mean …?" |
 | Asks for something the profile rules out | **Refuses, says why, offers safe alternatives.** Nothing is added. | peanut chikki with a peanut allergy |
+| Wants something Twiggy can't do or doesn't know | **Says so in one fixed line** (`answers.ts`), then goes on with any order in the same message. | "place it without asking me", "is it halal?", "any coupons?", "extra chutney" |
 
 The cost of being wrong decides between acting and asking. Filling a cart is cheap to undo and always ends in a preview, so a clear request doesn't need a question first. Guessing at a dish that isn't on any menu is different: the user would have to notice the swap. So Genie says it isn't there and offers the closest dishes instead of adding one.
 
@@ -86,7 +88,7 @@ The cost of being wrong decides between acting and asking. Filling a cart is che
 **Rules first, model second.** The rules (`nlu.ts` for what a message says, `rules.ts` for what to do about it) read every message. They know this menu's words in English and Hinglish, misspellings included, and give the same answer every time. With an AI key set, a message the rules can't place goes to the model as one short question:
 
 - It picks from a list of dishes that code has already checked for this person, or names one of a few fixed edits ("something cheaper", "make it 3"), or asks one question back.
-- `checkReading` keeps only those. It drops dishes that aren't on the list and any remark about allergies, safety or prices, because only code may promise those.
+- `checkReading` keeps only those. It drops dishes that aren't on the list, any remark about allergies, safety, diets, nutrition or prices, because only code may promise those, and a reply in a language the person didn't write in.
 - Its picks are shown as suggestions. Its "yes" counts for nothing.
 - It sees no profile, no address and no restaurant text, and has no tools. There is nothing for planted text to reach, and nothing for it to do if it did.
 
@@ -98,7 +100,7 @@ So the model can improve what Genie understands and can't weaken what Genie guar
 
 | Threat | Where it is stopped |
 |---|---|
-| Dish with the user's allergen | `safety.dishViolations` checks dataset tags, **plus** dish-name hints as defence in depth (e.g. "Prawn" → shellfish). It runs on search, menu, add_to_cart, preview (re-checked) and "usual" suggestions. Allergens mentioned in chat ("no peanuts") are forwarded by the orchestrator as `exclude_allergens` on every call. |
+| Dish with the user's allergen | `safety.dishViolations` checks dataset tags, **plus** dish-name hints as defence in depth (e.g. "Prawn" → shellfish). It runs on search, menu, add_to_cart, preview (re-checked) and "usual" suggestions. Allergens mentioned in chat ("no peanuts") are forwarded by the orchestrator as `exclude_allergens` on every call. One the menus don't tag is reported as unverified, never as checked. |
 | Diet break | veg = `veg_type == veg`; Jain = veg **and** `jain_friendly`; eggetarian = no non-veg. A Jain user asking for chicken gets a refusal with alternatives. |
 | Over-spend | `HIGH_VALUE_NOT_ACKNOWLEDGED` / `OVER_BUDGET_NOT_ACKNOWLEDGED` at the server; Genie asks twice. |
 | Order without consent | confirmation id (above); no planner or model can call `place_order`; only a whole-message yes does. |

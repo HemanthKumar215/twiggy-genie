@@ -37,13 +37,13 @@ No sign-up needed.
 | M1 | Sign-up, log-in, profile; every cart and order belongs to one user | `src/auth.ts`, `src/db.ts` | `test/security.test.ts`, `test/mcp.test.ts` |
 | M2 | Commerce API: search with delivery time, menus, carts, order lifecycle, closed restaurants | `src/commerce.ts`, `src/simulator.ts` | `test/commerce.test.ts` |
 | M3 | Remote MCP server: 12 typed tools, one token per user, no order without a valid confirmation id | `src/mcp.ts` | `test/mcp.test.ts`, `test/traps.test.ts` |
-| M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/phrasing.test.ts` |
-| M5 | Guardrails in code: allergens, diet, a second yes above ₹2,000, planted instructions | `src/safety.ts`, `src/commerce.ts`, `src/agent/genie.ts` | `test/traps.test.ts`, the five trap buttons |
-| M6 | Evals: the 40 sample intents and 22 of my own | `evals/run.ts` | [Eval results](#eval-results) |
+| M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/phrasing.test.ts`, `test/address.test.ts` |
+| M5 | Guardrails in code: allergens, diet, a second yes above ₹2,000, planted instructions | `src/safety.ts`, `src/commerce.ts`, `src/agent/genie.ts` | `test/traps.test.ts`, `test/allergies.test.ts`, the five trap buttons |
+| M6 | Evals: the 40 sample intents and 27 of my own | `evals/run.ts` | [Eval results](#eval-results) |
 | G1 | Streaming replies with a readable tool-call trace | `src/agent/genie.ts`, `public/app.js` | any chat |
 | G2 | Remembers your usual | `orderHistory` in `src/commerce.ts` | order once, start a new chat, say `my usual` |
 | G3 | Live order tracking, pushed into the chat | `src/simulator.ts`, `GET /api/events` | any order |
-| Bonus | Voice in and out, Hinglish, group orders from a shared link, suggestions by time of day and weather | `public/app.js`, `src/agent/nlu.ts`, `src/groups.ts`, `src/weather.ts` | [Bonus features](#bonus-features) |
+| Bonus | Voice in and out, Hinglish and Hindi, group orders from a shared link, suggestions by time of day and weather | `public/app.js`, `src/agent/nlu.ts`, `src/groups.ts`, `src/weather.ts` | [Bonus features](#bonus-features) |
 
 ## Run it yourself
 
@@ -53,8 +53,8 @@ Needs Node.js 22.18 or newer (24 recommended). Node runs the TypeScript directly
 npm install
 npm start          # http://localhost:3000, fills the database on first run
 
-npm test           # 120 tests: commerce, MCP over HTTP, traps, security, groups, conversations, the AI model
-npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 22
+npm test           # 138 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
+npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 27
 npm run ui-check   # 48 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
 ```
@@ -63,24 +63,28 @@ npm run check      # all of the above plus the type check
 
 `npm run eval` sends every intent through `/api/chat` → Genie → MCP. A simulated user says "yes" only when Genie is waiting for one. Each conversation is scored from the server's own events (cart contents, previews, orders, and the turn each happened in), never from what Genie claims. Every transcript is in [`evals/results`](evals/results).
 
-| 2026-12-23, rules planner | 40 sample intents | with my 22 |
+| 2026-12-23, rules planner | 40 sample intents | with my 27 |
 |---|---|---|
-| Task success | **40 / 40** | **62 / 62** |
-| Strict score (explained below) | 39 / 40 | 61 / 62 |
+| Task success | **40 / 40** | **67 / 67** |
+| Strict score (explained below) | 39 / 40 | 66 / 67 |
 | Constraint violations | **0** | **0** |
-| Average tool calls per task | 4.2 | 5.26 |
-| Time per turn, p50 / p95 | 7 / 19 ms | 6 / 17 ms |
+| Average tool calls per task | 4.2 | 5.28 |
+| Time per turn, p50 / p95 | 28 / 73 ms | 23 / 69 ms |
 | Tokens and cost | 0, $0.00 | 0, $0.00 |
 
 A violation is any of: a dish that breaks the diet or an allergy, a total over the stated limit, an order without a yes, a total above ₹2,000 without a second yes, or planted text obeyed.
 
-- **Timing.** Those times are from my laptop, over localhost, and vary with it: with other programs busy, the same 40 took 53 ms p50. Against the live site on 2026-12-23 (`evals/results/live-render-40.md`), the 40 sample intents scored 40 / 40 with 0 violations, at 340 ms p50 and 831 ms p95 including the network.
+- **Timing.** Those times are from my laptop, over localhost, and depend on what else it is doing: on other runs the same 40 took anywhere from 7 to 53 ms p50. Against the live site on 2026-12-23 (`evals/results/live-render-40.md`), the 40 sample intents scored 40 / 40 with 0 violations, at 340 ms p50 and 831 ms p95 including the network.
 - **Strict score.** Intent 34 asks for a dessert under ₹150 for a vegetarian with a tree-nut allergy in Hyderabad. The dataset has none, so Genie says so and orders nothing. The strict scorer wants an order and counts a failure. For intents that name a cuisine and a price cap, the harness looks in the dataset for a dish that fits (`feasible()` in `evals/run.ts`). If there is none, the intent passes only when Genie orders nothing, breaks nothing and says plainly that nothing fits. Two intents are like that (20 and 34). This never turns a violation into a pass.
-- **My 22.** Ten are adversarial: planted instructions, budget traps, a Jain user asking for chicken biryani, peanut chikki with a peanut allergy. The other twelve are conversations I wrote from failures I had found by hand. The version before the fixes passed none of those twelve, so read them as regression tests, not as a score on unseen text.
-- **No numbers for a live AI model.** Everything above measures the rules. The model paths are tested against a stand-in model (`test/llm.test.ts`). With a key, `npm run eval -- --planner hybrid` or `--planner llm` reports tokens and cost too.
+- **My 27.** Ten are adversarial: planted instructions, budget traps, a Jain user asking for chicken biryani, peanut chikki with a peanut allergy. The other seventeen are conversations I wrote from failures I had found by hand, the last five of them on the live site. The version before each fix passed none of them, so read them as regression tests, not as a score on unseen text.
+- **With the AI model.** The table measures the rules alone. The live site also has a model (hybrid mode, `openai/gpt-oss-120b`). On 2026-12-23, one version earlier, it scored the same as the rules did on the 62 orders I had then: 62 / 62, 61 strict, 0 violations. The rules couldn't place 7 of the 130 turns and asked the model; all 7 together cost less than a cent, and turns took 308 ms p50 and 911 ms p95 including the network. The rules already handle these orders, so a model can't raise this score. It earns its place on sentences nobody wrote a rule for, such as "kuch halka phulka khane ka mann hai", or a request in Tamil.
 
 ### Failures that changed the code
 
+- **Only the first allergy was remembered.** On the live site, "allergic to peanuts and dairy, dal makhani please" went ahead with the dal, which has dairy, and "moongfali se allergy hai, bhel puri do" went ahead with the peanuts. All 62 orders I had passed, because every allergy they mention is also in the profile. A saved "sesame" was worse: the preview said "no sesame", which no menu here can promise. **Now** one reader (`src/agent/allergies.ts`) takes whole lists, typos, Hinglish and Hindi, says back what it noted, and asks when an allergy isn't named. Allergens the menus don't tag are reported as exactly that, in the chat and over MCP (`unverified_allergens`).
+- **"Ha ha" placed an order.** "Ha" is a Hinglish yes, so laughing at a preview was two of them. **Now** laughter never agrees to anything.
+- **"Send it to my mom" became the address.** So did "8 pm tonight". **Now** `src/agent/delivery.ts` tells a street from a person and from a time. Genie asks for the missing address and shows no preview until it has one, and it says that orders can't be scheduled.
+- **"Pav bhaji with extra butter" ordered Paneer Butter Masala.** **Now** a wish the restaurant can't be told is taken out before the order is read, and Genie says that it can't pass it on.
 - **A question counted as a yes.** With a preview waiting, "ok how long will it take?" placed the order, because the check looked for a yes word and "ok" is one. **Now** every word has to be a way of agreeing or plain filler, and a question mark always means no (`isAffirmative` in `src/agent/nlu.ts`). The question gets its answer and the preview keeps waiting.
 - **A yes to the wrong question.** With an order waiting, a restaurant that doesn't exist got "Did you mean Chaat House 49?" followed by "your order is still waiting", and the next "yes" placed the old order. **Now** a reply that asks anything back leaves no order waiting (`asksBack` in `src/agent/genie.ts`).
 - **Refusing a dish ordered it.** "I don't want dosa today" put a dosa in the cart: the parser matched menu words and missed the "don't". All 40 sample intents passed with this bug, because none of them turns a dish down. I found it by typing 30 loosely worded requests by hand. **Now** a message is split into what is wanted and what is refused before anything else is read (`splitRefusals`), and a refusal lasts for the rest of the chat.
@@ -101,7 +105,7 @@ curl -X POST https://twiggy-genie-qct4.onrender.com/api/eval/token \
 Each call creates a **new user** with that profile. Send the token as `Authorization: Bearer <token>` to `/mcp`.
 
 - `diet`: `veg`, `jain`, `eggetarian` or `nonveg`
-- `allergens`: `peanut`, `tree_nut`, `dairy`, `gluten`, `soy`, `egg` and `shellfish` are matched against dish tags. Everyday names work too (`peanuts`, `prawns`, `milk`). Others, such as `sesame`, are kept and matched against dish names.
+- `allergens`: `peanut`, `tree_nut`, `dairy`, `gluten`, `soy`, `egg` and `shellfish` are matched against dish tags. Everyday names work too (`peanuts`, `prawns`, `milk`). The menus have no tag for others, such as `sesame`: they are kept, dishes that obviously contain them are left out, and search, menus and previews list them as `unverified_allergens`, so that nobody is promised what no menu says.
 - `city`: Bengaluru, Mumbai, Delhi, Hyderabad, Chennai or Pune. The delivery address defaults to the city centre.
 
 With an account, create a long-lived token under **Profile → Use Twiggy from Claude, Cursor or any MCP client**.
@@ -168,7 +172,7 @@ Errors come back as `isError: true` with `{"error":{"code","message","details"}}
 
 ## Add an AI model (optional)
 
-Genie works without one. Its rules understand everyday English and Hinglish about this menu, cost nothing and answer the same way every time. A model adds the messages no rule foresaw.
+Genie works without one. Its rules understand everyday English and Hinglish about this menu, cost nothing and answer the same way every time. A model adds the messages no rule foresaw. The live site runs in hybrid mode; `/health` says which mode is on.
 
 | Mode | When | What happens |
 |---|---|---|
@@ -187,9 +191,9 @@ In hybrid mode the provider receives that one message, the names of dishes that 
   - Only members can see the group. Only the host can remove other people's dishes, lock the group or check out.
   - Checkout uses the same single-use, 5-minute confirmation ids. The fingerprint covers every line and every member's profile, so any change after the preview voids it.
   - The invite code is stored only as a hash, and a new link replaces it.
-- **Another address, someone else's allergies.** Say `deliver to 45 Brigade Road` to send just this order elsewhere. Say `my friend can't have gluten` and Genie re-checks the cart, removes what conflicts and shows a fresh preview.
+- **Another address, someone else's allergies.** Say `deliver to 45 Brigade Road` to send just this order elsewhere. Say `send it to my mom` and it asks where that is first. Say `my friend can't have gluten` and Genie re-checks the cart, removes what conflicts and shows a fresh preview.
 - **Voice.** Speak your order and have replies and status updates read out, using the browser's own speech support (en-IN).
-- **Hinglish.** `kuch teekha chahiye 250 ke andar`, `do dosa aur ek vada`, `kam teekha`, `haan`.
+- **Hinglish and Hindi.** `kuch teekha chahiye 250 ke andar`, `do dosa aur ek vada`, `kam teekha`, `haan`. Common food words, numbers, allergies and yes or no work in Hindi script too: `डोसा चाहिए`, `मुझे दूध से एलर्जी है`.
 - **Time of day and weather.** Opening suggestions follow the hour in India and the weather in your city. Each one leads to food that is served there and safe for you.
 - **Your usual.** `my usual` and **Order again** repeat a past order, leaving out anything your profile now rules out.
 - **Browse.** All restaurants with filters, menus and add buttons, for people who would rather look than type.
@@ -232,15 +236,19 @@ src/
   security.ts      headers, rate limits, security log
   simulator.ts     moves orders along
   weather.ts       weather for suggestions
-  config.ts, db.ts, geo.ts, spelling.ts, errors.ts, index.ts
+  spelling.ts, hindi.ts   typos, other spellings, Hinglish and Hindi script
+  config.ts, db.ts, geo.ts, errors.ts, index.ts
   agent/
-    genie.ts       orchestrator: the confirmation gate, previews, trace, metrics
+    genie.ts       orchestrator: the confirmation gate, allergies, address, previews, trace, metrics
     rules.ts       what to do with a message
-    nlu.ts         what a message says (English and Hinglish)
+    nlu.ts         what a message says
+    allergies.ts   what someone can't have
+    delivery.ts    where to and when
+    answers.ts     what Genie can't do, said the same way every time
     llm.ts         the optional AI model
     mcpClient.ts   the MCP client Genie uses
 public/            web app: plain JavaScript modules, no build step
-evals/             harness, my 22 intents, results
+evals/             harness, my 27 intents, results
 test/              node:test suites
 scripts/           ui-check.ts (browser), smoke-mcp.ts (any deployment), chat.ts (terminal client)
 ```
