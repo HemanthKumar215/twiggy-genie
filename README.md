@@ -53,7 +53,7 @@ Needs Node.js 22.18 or newer (24 recommended). Node runs the TypeScript directly
 npm install
 npm start          # http://localhost:3000, fills the database on first run
 
-npm test           # 119 tests: commerce, MCP over HTTP, traps, security, groups, conversations, the AI model
+npm test           # 120 tests: commerce, MCP over HTTP, traps, security, groups, conversations, the AI model
 npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 22
 npm run ui-check   # 48 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
@@ -143,9 +143,13 @@ claude mcp add --transport http twiggy https://twiggy-genie-qct4.onrender.com/mc
 }
 ```
 
-**MCP Inspector.** Run `npx @modelcontextprotocol/inspector`, choose *Streamable HTTP*, and enter the same URL and `Authorization` header.
+**MCP Inspector.** It opens with Twiggy filled in: switch it on, then open *Tools*.
 
-Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
+```bash
+npx @modelcontextprotocol/inspector --transport http --server-url https://twiggy-genie-qct4.onrender.com/mcp --header "Authorization: Bearer tg_…"
+```
+
+MCP Inspector 2.20 searches, previews, orders and cancels on the live site, and its `--strict` check has no complaints about the 12 tools. Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
 
 ### Tools
 

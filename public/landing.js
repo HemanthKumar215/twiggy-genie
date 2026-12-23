@@ -25,7 +25,7 @@ export function clientConfig(client, endpoint, token) {
     case 'cursor':
       return JSON.stringify({ mcpServers: { twiggy: { url: endpoint, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
     default:
-      return `npx @modelcontextprotocol/inspector\n\nTransport   Streamable HTTP\nURL         ${endpoint}\nHeader      Authorization: Bearer ${token}`;
+      return `npx @modelcontextprotocol/inspector --transport http --server-url ${endpoint} --header "Authorization: Bearer ${token}"`;
   }
 }
 
@@ -33,7 +33,7 @@ export const CLIENT_NOTE = {
   desktop: 'Paste into claude_desktop_config.json and restart Claude Desktop.',
   code: 'Run it in a terminal. Twiggy then shows up under /mcp in Claude Code.',
   cursor: 'Paste into ~/.cursor/mcp.json, or .cursor/mcp.json in a project.',
-  inspector: 'Start the Inspector, then fill in these three fields.',
+  inspector: 'Run it in a terminal. The Inspector opens with Twiggy filled in: switch it on, then open Tools.',
 };
 
 export function initLanding({ api, onAuthed }) {

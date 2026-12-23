@@ -54,6 +54,25 @@ test('exposes the required tools with input and output schemas', async () => {
   assert.deepEqual(place.inputSchema.required, ['confirmation_id']);
 });
 
+test('tool schemas explain every input and avoid the forms some clients cannot read (MCP Inspector --strict)', async () => {
+  const c = await connect(await evalToken(srv.base, { diet: 'veg', city: 'Bengaluru' }));
+  const check = (node: any, at: string): void => {
+    if (!node || typeof node !== 'object') return;
+    if (!Array.isArray(node)) {
+      assert.ok(at.endsWith('.properties') || Object.keys(node).length, `${at} is an empty schema`);
+      assert.ok(!Array.isArray(node.type), `${at} has a list of types`);
+    }
+    for (const [key, value] of Object.entries(node)) check(value, `${at}.${key}`);
+  };
+  for (const t of (await c.listTools()).tools) {
+    for (const [name, input] of Object.entries(t.inputSchema.properties ?? {})) {
+      assert.ok((input as any).description, `${t.name}.${name} has no description`);
+    }
+    check(t.inputSchema, `${t.name}.input`);
+    check(t.outputSchema, `${t.name}.output`);
+  }
+});
+
 test('full ordering flow over MCP, with the confirmation id enforced', async () => {
   const c = await connect(await evalToken(srv.base, { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 1000 }));
   const menu = await c.callTool({ name: 'get_menu', arguments: { restaurant_id: 'R001' } });
