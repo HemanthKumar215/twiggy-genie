@@ -85,11 +85,14 @@ The cost of being wrong decides between acting and asking. Filling a cart is che
 
 **Restaurant names come next.** They are made of food words: Sweet Corner 85 serves South Indian food, and Biryani Express 31 sells desserts. So `parsePlace` takes a name out of the message before dishes and cuisines are read. A name on its own opens that menu, "idli chaat hub" orders idli there, and "not from Sweet Corner 85" rules the place out.
 
+**Numbers come before food.** `amounts.ts` takes budgets, delivery times and head counts out of the message, in any order and in words too ("dhai sau tak", "me and 3 friends"). It leaves a number alone when it means something else: "I ordered 30 minutes ago", "within 10 km", Masala Point 100. Dishes are looked up in what remains, and a limit named while an order is waiting applies to that order.
+
 **Rules first, model second.** The rules (`nlu.ts` for what a message says, `rules.ts` for what to do about it) read every message. They know this menu's words in English and Hinglish, misspellings included, and give the same answer every time. With an AI key set, a message the rules can't place goes to the model as one short question:
 
 - It picks from a list of dishes that code has already checked for this person, or names one of a few fixed edits ("something cheaper", "make it 3"), or asks one question back.
 - `checkReading` keeps only those. It drops dishes that aren't on the list, any remark about allergies, safety, diets, nutrition or prices, because only code may promise those, and a reply in a language the person didn't write in.
 - Its picks are shown as suggestions. Its "yes" counts for nothing.
+- It may ask back only where the rules would have had to ask as well, and never twice. A clear order never waits for it. Its question goes along with the answer, so that it knows what "the second one" means.
 - It sees no profile, no address and no restaurant text, and has no tools. There is nothing for planted text to reach, and nothing for it to do if it did.
 
 So the model can improve what Genie understands and can't weaken what Genie guarantees. It is also at most one request, for few messages, which is what makes a free plan enough. If the provider refuses, or takes longer than eight seconds, it is left alone for a while and the rules carry on.

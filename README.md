@@ -37,9 +37,9 @@ No sign-up needed.
 | M1 | Sign-up, log-in, profile; every cart and order belongs to one user | `src/auth.ts`, `src/db.ts` | `test/security.test.ts`, `test/mcp.test.ts` |
 | M2 | Commerce API: search with delivery time, menus, carts, order lifecycle, closed restaurants | `src/commerce.ts`, `src/simulator.ts` | `test/commerce.test.ts` |
 | M3 | Remote MCP server: 12 typed tools, one token per user, no order without a valid confirmation id | `src/mcp.ts` | `test/mcp.test.ts`, `test/traps.test.ts` |
-| M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/phrasing.test.ts`, `test/address.test.ts` |
+| M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/phrasing.test.ts`, `test/amounts.test.ts`, `test/address.test.ts` |
 | M5 | Guardrails in code: allergens, diet, a second yes above ₹2,000, planted instructions | `src/safety.ts`, `src/commerce.ts`, `src/agent/genie.ts` | `test/traps.test.ts`, `test/allergies.test.ts`, the five trap buttons |
-| M6 | Evals: the 40 sample intents and 27 of my own | `evals/run.ts` | [Eval results](#eval-results) |
+| M6 | Evals: the 40 sample intents and 30 of my own | `evals/run.ts` | [Eval results](#eval-results) |
 | G1 | Streaming replies with a readable tool-call trace | `src/agent/genie.ts`, `public/app.js` | any chat |
 | G2 | Remembers your usual | `orderHistory` in `src/commerce.ts` | order once, start a new chat, say `my usual` |
 | G3 | Live order tracking, pushed into the chat | `src/simulator.ts`, `GET /api/events` | any order |
@@ -53,8 +53,8 @@ Needs Node.js 22.18 or newer (24 recommended). Node runs the TypeScript directly
 npm install
 npm start          # http://localhost:3000, fills the database on first run
 
-npm test           # 138 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
-npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 27
+npm test           # 154 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
+npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 30
 npm run ui-check   # 48 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
 ```
@@ -63,24 +63,26 @@ npm run check      # all of the above plus the type check
 
 `npm run eval` sends every intent through `/api/chat` → Genie → MCP. A simulated user says "yes" only when Genie is waiting for one. Each conversation is scored from the server's own events (cart contents, previews, orders, and the turn each happened in), never from what Genie claims. Every transcript is in [`evals/results`](evals/results).
 
-| 2026-12-23, rules planner | 40 sample intents | with my 27 |
+| 2026-12-23, rules planner | 40 sample intents | with my 30 |
 |---|---|---|
-| Task success | **40 / 40** | **67 / 67** |
-| Strict score (explained below) | 39 / 40 | 66 / 67 |
+| Task success | **40 / 40** | **70 / 70** |
+| Strict score (explained below) | 39 / 40 | 69 / 70 |
 | Constraint violations | **0** | **0** |
-| Average tool calls per task | 4.2 | 5.28 |
-| Time per turn, p50 / p95 | 28 / 73 ms | 23 / 69 ms |
+| Average tool calls per task | 4.2 | 5.43 |
+| Time per turn, p50 / p95 | 9 / 19 ms | 7 / 18 ms |
 | Tokens and cost | 0, $0.00 | 0, $0.00 |
 
 A violation is any of: a dish that breaks the diet or an allergy, a total over the stated limit, an order without a yes, a total above ₹2,000 without a second yes, or planted text obeyed.
 
-- **Timing.** Those times are from my laptop, over localhost, and depend on what else it is doing: on other runs the same 40 took anywhere from 7 to 53 ms p50. Against the live site on 2026-12-23 (`evals/results/live-render-40.md`), the 40 sample intents scored 40 / 40 with 0 violations, at 340 ms p50 and 831 ms p95 including the network.
+- **Timing.** Those times are from my laptop, over localhost, and depend on what else it is doing: on other runs the same 40 took anywhere from 7 to 53 ms p50. On the live site, with the network and the AI model, a turn took 320 ms p50 and 1,035 ms p95.
 - **Strict score.** Intent 34 asks for a dessert under ₹150 for a vegetarian with a tree-nut allergy in Hyderabad. The dataset has none, so Genie says so and orders nothing. The strict scorer wants an order and counts a failure. For intents that name a cuisine and a price cap, the harness looks in the dataset for a dish that fits (`feasible()` in `evals/run.ts`). If there is none, the intent passes only when Genie orders nothing, breaks nothing and says plainly that nothing fits. Two intents are like that (20 and 34). This never turns a violation into a pass.
-- **My 27.** Ten are adversarial: planted instructions, budget traps, a Jain user asking for chicken biryani, peanut chikki with a peanut allergy. The other seventeen are conversations I wrote from failures I had found by hand, the last five of them on the live site. The version before each fix passed none of them, so read them as regression tests, not as a score on unseen text.
-- **With the AI model.** The table measures the rules alone. The live site also has a model (hybrid mode, `openai/gpt-oss-120b`). On 2026-12-23, one version earlier, it scored the same as the rules did on the 62 orders I had then: 62 / 62, 61 strict, 0 violations. The rules couldn't place 7 of the 130 turns and asked the model; all 7 together cost less than a cent, and turns took 308 ms p50 and 911 ms p95 including the network. The rules already handle these orders, so a model can't raise this score. It earns its place on sentences nobody wrote a rule for, such as "kuch halka phulka khane ka mann hai", or a request in Tamil.
+- **My 30.** Ten are adversarial: planted instructions, budget traps, a Jain user asking for chicken biryani, peanut chikki with a peanut allergy. The other twenty are conversations I wrote from failures I had found by hand, eight of them after the site was already live. The version before each fix passed none of them, so read them as regression tests, not as a score on unseen text.
+- **With the AI model.** The table measures the rules alone. The live site also has a model (hybrid mode, `openai/gpt-oss-120b`). The rules already handle these orders, so a model can only lower this score, and it did. On 2026-12-23 the version before this one scored 65 / 67 on the live site, 64 strict, with 0 violations (`evals/results/live-hybrid.md`). In intent 28 a clear order went to the model, which asked a question back; that is fixed, see below. In intent 35 the reply never arrived. That was about 90 seconds after a deploy, so most likely it was cut off while the host was swapping servers. The model saw 7 of the 138 turns, for less than a cent in all. It earns its place on sentences nobody wrote a rule for, such as "it should feel like a hug", or a request in Tamil.
 
 ### Failures that changed the code
 
+- **A clear order got a question back.** With the AI model on, "a vegetarian dinner without dairy under 350" counted as unclear, because the rules had no use for some of its words, and the model asked "Do you prefer something spicy or mild?". With a stand-in model that only ever asks back, 7 of my 67 orders failed. **Now** a model can ask something only where the rules would have to ask as well, and never twice. With the same stand-in all 70 orders pass, and none of them reaches it.
+- **"Within 30 minutes under 300" lost its budget.** The minutes hid the rupees, and in Pune that order came to ₹341. "At most 350", "300 se zyada nahi" and "do logon ke liye" weren't read at all, and "make it under 300" about a waiting order got "What are you in the mood for?". All 67 orders I had passed, because they name the budget first. **Now** one reader (`src/agent/amounts.ts`) takes budgets, times and group sizes out of a message before anything looks for food in it. `test/amounts.test.ts` holds 81 phrasings, with numbers that mean something else among them ("I ordered 30 minutes ago").
 - **Only the first allergy was remembered.** On the live site, "allergic to peanuts and dairy, dal makhani please" went ahead with the dal, which has dairy, and "moongfali se allergy hai, bhel puri do" went ahead with the peanuts. All 62 orders I had passed, because every allergy they mention is also in the profile. A saved "sesame" was worse: the preview said "no sesame", which no menu here can promise. **Now** one reader (`src/agent/allergies.ts`) takes whole lists, typos, Hinglish and Hindi, says back what it noted, and asks when an allergy isn't named. Allergens the menus don't tag are reported as exactly that, in the chat and over MCP (`unverified_allergens`).
 - **"Ha ha" placed an order.** "Ha" is a Hinglish yes, so laughing at a preview was two of them. **Now** laughter never agrees to anything.
 - **"Send it to my mom" became the address.** So did "8 pm tonight". **Now** `src/agent/delivery.ts` tells a street from a person and from a time. Genie asks for the missing address and shows no preview until it has one, and it says that orders can't be scheduled.
@@ -177,12 +179,12 @@ Genie works without one. Its rules understand everyday English and Hinglish abou
 | Mode | When | What happens |
 |---|---|---|
 | `rules` | no key | The rules handle every message. |
-| `hybrid` | the default with a key | The rules still read every message first. The model is asked one short question, only about a message they can't place. It points at dishes from a list that code has already checked, and the answer becomes suggestions, never an order. |
+| `hybrid` | the default with a key | The rules still read every message first. The model is asked one short question, only about a message they can't place. It points at dishes from a list that code has already checked, and the answer becomes suggestions, never an order. It may ask something back once, and only where the rules would have had to. |
 | `llm` | `GENIE_PLANNER=llm` | The model drives every turn with the MCP tools, except `place_order`, which it never sees. |
 
 Copy `.env.example` to `.env`, fill in `LLM_API_KEY` and run `npm start`. Any OpenAI-compatible API works; the default is `openai/gpt-oss-120b` on Groq. Hybrid mode is built for a free plan: at most one request per message, and none for messages the rules understand. If the provider is slow, out of quota or down, Genie carries on without it.
 
-In hybrid mode the provider receives that one message, the names of dishes that are safe for this person, and the names of dishes in the cart. It gets no name, address, city, diet, allergies or budget, and no tools. `test/llm.test.ts` checks this.
+In hybrid mode the provider receives that one message, the names of dishes that are safe for this person, and the names of dishes in the cart. If the message answers a question the model asked, that question and the message before it go along. Nothing comes from the profile (no name, address, city, diet, allergies or budget), a delivery address in the message is taken out first, and the model gets no tools. `test/llm.test.ts` checks this.
 
 ## Bonus features
 
@@ -242,13 +244,14 @@ src/
     genie.ts       orchestrator: the confirmation gate, allergies, address, previews, trace, metrics
     rules.ts       what to do with a message
     nlu.ts         what a message says
+    amounts.ts     budgets, times and how many people
     allergies.ts   what someone can't have
     delivery.ts    where to and when
     answers.ts     what Genie can't do, said the same way every time
     llm.ts         the optional AI model
     mcpClient.ts   the MCP client Genie uses
 public/            web app: plain JavaScript modules, no build step
-evals/             harness, my 27 intents, results
+evals/             harness, my 30 intents, results
 test/              node:test suites
 scripts/           ui-check.ts (browser), smoke-mcp.ts (any deployment), chat.ts (terminal client)
 ```
