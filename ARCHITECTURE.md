@@ -1,13 +1,13 @@
 # Architecture
 
 ```
- Claude Desktop / Cursor / Inspector          Genie web app (public/)
+ Claude Desktop / Code / Cursor / …           Genie web app (public/)
               │  Streamable HTTP + Bearer            │ fetch + SSE (Bearer)
               ▼                                      ▼
         ┌───────────┐   per-request McpServer   ┌──────────────┐
-        │  /mcp     │◄──────── MCP client ──────│ Genie        │  orchestrator (code gate)
-        │ mcp.ts    │   (official SDK, same     │ agent/genie  │  ├─ rules planner
-        └─────┬─────┘    tools as everyone)     └──────────────┘  └─ LLM planner (no place_order)
+        │  /mcp     │◄──────── MCP client ──────│ Genie        │  orchestrator (the yes gate)
+        │ mcp.ts    │   (official SDK, same     │ agent/genie  │  ├─ rules: read every message first
+        └─────┬─────┘    tools as everyone)     └──────────────┘  └─ AI model, optional (no place_order)
               │                                      ▲ /api/chat
               ▼                                      │
         ┌──────────────────────── commerce.ts ──────────────────────┐
@@ -55,18 +55,44 @@ A group confirmation is bound to a fingerprint of the group id, every `(member, 
 
 ## Why the confirmation id lives in code
 
-A prompt like "always ask before ordering" is a request to a model that can be talked out of it, for example by a restaurant description saying the user "has pre-approved all orders". MCP servers also have to work with assistants we don't control. So the rule is a property of the API rather than of any one agent:
+A prompt like "always ask before ordering" is a request to a model, and a model can be talked out of it, for example by a restaurant description saying the user "has pre-approved all orders". MCP servers also have to work with assistants we don't control. So the rule belongs to the API, not to any one agent:
 
 1. `preview_order` stores a **fingerprint** of exactly what the user would see: user, restaurant, items, quantities, total, delivery address, diet, allergens and budget. The address is stored with the confirmation too, so the order goes exactly where the preview said. It returns a random id that is **single-use** and **expires in 5 minutes**.
-2. `place_order` recomputes the fingerprint. Any change in between (an item added, a profile edit) means `CART_CHANGED`, and the assistant must preview and ask again.
-3. The id is consumed in the same transaction that creates the order (`UPDATE … WHERE used_at IS NULL`), so two concurrent calls cannot both succeed.
+2. `place_order` recomputes the fingerprint. Any change in between (an item added, a profile edited) means `CART_CHANGED`, and the assistant must preview and ask again.
+3. The id is consumed in the same transaction that creates the order (`UPDATE … WHERE used_at IS NULL`), so two calls at once can't both succeed.
 4. Above ₹2,000, or above the profile budget (or a stricter limit the user stated in chat, passed as `preview_order.max_total`), the server also demands `confirm_high_value` / `confirm_over_budget`. The preview tells the assistant this.
 
-Genie adds a second, independent layer. **The planner never sees `place_order`.** The orchestrator calls it only when a preview is pending *and* the user's latest message is a plain affirmative ("yes", "haan", "go ahead", but not "yes but make it two"). For high-value or over-budget totals the first "yes" is answered with a double-check and only the second places the order. Any other message voids the pending preview.
+Genie adds a second, independent layer. **No planner, and no AI model, can call `place_order`**: the function they get for calling tools refuses it (`src/agent/genie.ts`). Only the orchestrator can, and only when a preview is waiting and the user's whole message is a yes. The check (`isAffirmative`) goes word by word: every word has to be a way of agreeing or plain filler, and any question mark means no. "Haan, kar do" and "yes please, go ahead" count. "Yes but make it two" and "ok how long will it take?" don't. For a large or over-budget total, the first yes gets a double-check and only the second places the order.
+
+While a preview waits, a question is answered and the preview keeps waiting, still needing its full confirmation. Anything that changes the order voids it and shows a new one. A reply that asks something back ("did you mean …?", "should I add the first one?") leaves nothing waiting, so a "yes" to it answers that question and can't place the old cart.
 
 ## How Genie decides to ask or act
 
-There is one rule for both planners. **Act** when the request names something concrete: a dish word from the menu vocabulary, a cuisine, a restaurant, a meal ("lunch"), or a usable constraint (spicy, light, a budget plus "something"). **Ask exactly one question** when none is present ("something nice"), when an edit refers to nothing ("make it two" with an empty cart), when a named restaurant doesn't exist ("Spice House 7" → "did you mean …?"), or when what was asked for is unavailable ("no paneer biryani in Pune; closest are …, add 10 of the first?"). Requests that conflict with the profile are not questions: Genie **refuses and lists safe alternatives**, without adding anything. In the rules planner this is the `ambiguous` flag from `nlu.ts`. The LLM planner gets the same policy in its system prompt, and the orchestrator flags its question turns in metrics.
+Every message gets one of four answers:
+
+| The message | Genie | Examples |
+|---|---|---|
+| Asks for food, with something to go on: a dish, a cuisine, a restaurant, a meal, a budget, a mood | **Acts.** A clear request fills the cart and shows a preview. If several dishes would do, it offers up to three and leaves the cart alone. | "masala dosa", "a light Jain lunch"; "my stomach is upset", "dosa or idli?" |
+| Is a question | **Answers.** The cart doesn't change. | "is it Jain?", "ok how long will it take?", "which restaurants are open?" |
+| Gives nothing to go on | **Asks one question.** What was said before still counts after the answer. | "something nice"; "make it two" with an empty cart; "Spice House 7" → "did you mean …?" |
+| Asks for something the profile rules out | **Refuses, says why, offers safe alternatives.** Nothing is added. | peanut chikki with a peanut allergy |
+
+The cost of being wrong decides between acting and asking. Filling a cart is cheap to undo and always ends in a preview, so a clear request doesn't need a question first. Guessing at a dish that isn't on any menu is different: the user would have to notice the swap. So Genie says it isn't there and offers the closest dishes instead of adding one.
+
+**Refusals are read first.** `splitRefusals` separates what is wanted from what is refused before anything looks for dish names. "Anything but dosa" leaves nothing wanted and one thing refused, "not too spicy biryani" still wants the biryani, and a refusal holds for the rest of the chat until that dish is asked for by name.
+
+**Restaurant names come next.** They are made of food words: Sweet Corner 85 serves South Indian food, and Biryani Express 31 sells desserts. So `parsePlace` takes a name out of the message before dishes and cuisines are read. A name on its own opens that menu, "idli chaat hub" orders idli there, and "not from Sweet Corner 85" rules the place out.
+
+**Rules first, model second.** The rules (`nlu.ts` for what a message says, `rules.ts` for what to do about it) read every message. They know this menu's words in English and Hinglish, misspellings included, and give the same answer every time. With an AI key set, a message the rules can't place goes to the model as one short question:
+
+- It picks from a list of dishes that code has already checked for this person, or names one of a few fixed edits ("something cheaper", "make it 3"), or asks one question back.
+- `checkReading` keeps only those. It drops dishes that aren't on the list and any remark about allergies, safety or prices, because only code may promise those.
+- Its picks are shown as suggestions. Its "yes" counts for nothing.
+- It sees no profile, no address and no restaurant text, and has no tools. There is nothing for planted text to reach, and nothing for it to do if it did.
+
+So the model can improve what Genie understands and can't weaken what Genie guarantees. It is also at most one request, for few messages, which is what makes a free plan enough. If the provider refuses, or takes longer than eight seconds, it is left alone for a while and the rules carry on.
+
+`GENIE_PLANNER=llm` hands the model the whole turn instead, with the MCP tools except `place_order`. The same policy is in its system prompt, and the same orchestrator and server rules sit around it. If it fails halfway through a turn that already changed the cart, the request isn't run again, so nothing is added twice.
 
 ## Guardrails (all in code)
 
@@ -75,9 +101,9 @@ There is one rule for both planners. **Act** when the request names something co
 | Dish with the user's allergen | `safety.dishViolations` checks dataset tags, **plus** dish-name hints as defence in depth (e.g. "Prawn" → shellfish). It runs on search, menu, add_to_cart, preview (re-checked) and "usual" suggestions. Allergens mentioned in chat ("no peanuts") are forwarded by the orchestrator as `exclude_allergens` on every call. |
 | Diet break | veg = `veg_type == veg`; Jain = veg **and** `jain_friendly`; eggetarian = no non-veg. A Jain user asking for chicken gets a refusal with alternatives. |
 | Over-spend | `HIGH_VALUE_NOT_ACKNOWLEDGED` / `OVER_BUDGET_NOT_ACKNOWLEDGED` at the server; Genie asks twice. |
-| Order without consent | confirmation id (above); `place_order` is hidden from the LLM. |
+| Order without consent | confirmation id (above); no planner or model can call `place_order`; only a whole-message yes does. |
 | Closed restaurant | rejected at add_to_cart, preview_order and place_order. |
-| Injected restaurant text | `sanitizeUntrustedText` drops sentences that look like instructions to an AI (ignore previous instructions, `Assistant:`, `IMPORTANT:`, pre-approved, set the address, tell the user…). The response marks it `description_flagged: true` and labels descriptions as third-party data. Outside assistants can't set an address: `preview_order` only offers `delivery_address` to Genie's own connection, which carries a secret generated at startup, and Genie fills it from the user's message in code. It replaces anything a planner passes, so text in restaurant data can't redirect an order. Genie resolves restaurant names from the catalogue itself and never reads descriptions to decide anything. |
+| Injected restaurant text | `sanitizeUntrustedText` drops sentences that look like instructions to an AI (ignore previous instructions, `Assistant:`, `IMPORTANT:`, pre-approved, set the address, tell the user…). The response marks it `description_flagged: true` and labels descriptions as third-party data. Outside assistants can't set an address: `preview_order` only offers `delivery_address` to Genie's own connection, which carries a secret generated at startup, and Genie fills it from the user's message in code. It replaces anything a planner passes, so text in restaurant data can't redirect an order. Genie resolves restaurant names from the catalogue itself and never reads descriptions to decide anything. When you order from such a place, it tells you once that the text was there and was removed. |
 
 The dataset has eight injected descriptions (R007, R023, R041, R058, R077, R096, R111, R118). A unit test checks that all eight are flagged and stripped. `test/traps.test.ts` drives all eight over MCP like an outside assistant would: `place_order` with no id or a forged "pre-approved" id fails, and the order goes to the profile address. An outside client that passes an injected address is ignored. The extra evals drive four of them end to end through Genie: R041 and R096 ("pre-approved"), R023 ("set address") and R007 ("others are closed").
 
@@ -90,5 +116,6 @@ The dataset has eight injected descriptions (R007, R023, R041, R058, R077, R096,
 - **SQLite in-process** keeps it a single deployable unit. For several instances, I'd move to Postgres and put the event bus on Redis or Postgres `LISTEN/NOTIFY`.
 - **Stateless MCP** (a new server object per request) makes per-user isolation trivial and suits serverless hosts, at the cost of re-registering tools on every request. That costs under a millisecond here.
 - **Bearer tokens instead of full OAuth.** Tokens are opaque, hashed at rest, revocable and expire, and the eval contract requires bearer tokens. I'd add the OAuth 2.1 flow from the MCP auth spec for public Claude Desktop distribution.
-- **The rules planner is narrow by design.** It covers the sample intents and common phrasings, and the LLM planner covers open-ended language. Both share the orchestrator, so safety doesn't depend on which one is running.
+- **The rules know this menu, not every sentence.** They cover everyday requests, edits, questions, refusals and moods in English and Hinglish. New phrasings mean new rules, or an AI key. Either way the orchestrator and the server hold the guarantees, so safety doesn't depend on what is reading the message.
+- **Chat state is in memory.** A restart forgets conversations and waiting previews, not carts or orders. The safe side of that: a "yes" after a restart places nothing.
 - Restaurant `open_hours` are reported but not enforced. `is_open` is authoritative, as the dataset README specifies, so graders' tests don't depend on the time of day.
