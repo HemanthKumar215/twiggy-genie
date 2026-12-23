@@ -143,6 +143,17 @@ test('rate limits: login, and chat per token, answer 429 with Retry-After', asyn
   assert.equal(chat!.status, 429);
 });
 
+test('behind Cloudflare and the host, each visitor has their own limit, and a made-up address buys no new one', async () => {
+  const login = async (forwarded: string) => (await post('/api/auth/login', { email: 'who@test.test', password: 'whatever123' }, undefined, { 'x-forwarded-for': forwarded })).status;
+  // visitor, Cloudflare, the host's own proxy: the last two change from request to request
+  const via = (visitor: string, i: number) => `${visitor}, 172.71.198.${i + 1}, 10.197.76.${i + 1}`;
+  for (let i = 0; i < 20; i++) assert.equal(await login(via('198.51.100.1', i)), 401);
+  assert.equal(await login(via('198.51.100.1', 20)), 429, 'the 21st try of one visitor');
+  assert.equal(await login(via('203.0.113.7, 198.51.100.1', 21)), 429, 'with another address written in front');
+  assert.equal(await login(via('198.51.100.2', 22)), 401, 'someone else can still log in');
+  assert.equal(await login(via('2401:4900::1', 23)), 401);
+});
+
 test('live-update streams are capped per user', async () => {
   const token = await evalToken(srv.base, { diet: 'veg', city: 'Bengaluru' });
   const ctrls: AbortController[] = [];

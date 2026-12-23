@@ -47,6 +47,18 @@ export function secLog(event: string, req: Request, extra: Record<string, unknow
   console.warn(JSON.stringify({ sec: event, at: new Date().toISOString(), ip: req.ip, method: req.method, path: req.path, ...extra }));
 }
 
+/**
+ * Whose word counts for who is asking: the host's own proxies (private addresses) and Cloudflare, which
+ * Render puts in front of every site. Express walks X-Forwarded-For back from the last proxy and takes the
+ * first address that isn't one of these, so anything a visitor writes into that header is ignored.
+ * Without this every visitor looks like the same proxy, and strangers share one rate limit.
+ * Cloudflare's ranges: https://www.cloudflare.com/ips
+ */
+export const TRUSTED_PROXIES = ['loopback', 'linklocal', 'uniquelocal',
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+  '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+  '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32'];
+
 /** Rate-limit key: the bearer token's hash when present (one user), else the client IP. */
 export function clientKey(req: Request): string {
   const auth = req.headers.authorization;

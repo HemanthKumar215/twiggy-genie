@@ -11,7 +11,7 @@ import { AppError } from './errors.ts';
 import { config } from './config.ts';
 import { mcpHandler } from './mcp.ts';
 import { Genie, type GenieEvent } from './agent/genie.ts';
-import { clientKey, rateLimit, secLog, securityHeaders } from './security.ts';
+import { clientKey, rateLimit, secLog, securityHeaders, TRUSTED_PROXIES } from './security.ts';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -32,7 +32,7 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
   const genie = new Genie(commerce);
   const groups = new Groups(db, commerce);
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  app.set('trust proxy', TRUSTED_PROXIES);
   app.use(securityHeaders);
   // Broad per-client ceilings; tighter limits sit on the routes that need them.
   app.use('/api', rateLimit('api', 600, 60_000, clientKey));
