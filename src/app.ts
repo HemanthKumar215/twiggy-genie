@@ -58,8 +58,9 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
     } catch (e) { next(e); }
   };
 
+  const upSince = new Date().toISOString();
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, restaurants: commerce.restaurants.size, dishes: commerce.dishes.size, planner: config.planner, model: genie.model });
+    res.json({ ok: true, up_since: upSince, restaurants: commerce.restaurants.size, dishes: commerce.dishes.size, planner: config.planner, model: genie.model });
   });
 
   // ---------------------------------------------------------- eval contract

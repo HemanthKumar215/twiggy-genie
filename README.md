@@ -9,7 +9,7 @@ Order food from any AI assistant over MCP, or from Genie, Twiggy's own web agent
 | **Test token** | "Get a test token" on the home page, or `POST /api/eval/token` ([details](#get-a-test-token)) |
 | **How it works** | [ARCHITECTURE.md](ARCHITECTURE.md): why the confirmation id lives in code, how Genie decides to ask or act |
 
-The server is on a free plan and sleeps after 15 quiet minutes. The first request after that can take up to a minute. Each nap and each update also empties its database: accounts, tokens and orders from before are gone, and a new test token takes one click.
+The server runs on Render's free plan, which puts a site to sleep after 15 quiet minutes, so it visits itself every five minutes to stay awake. An update, or a restart by Render, still empties its database: accounts, tokens and orders from before are gone, and a new test token takes one click.
 
 ![The home page: start as one of four demo profiles, or connect your own AI assistant](docs/screens/landing.png)
 
@@ -53,7 +53,7 @@ Needs Node.js 22.18 or newer (24 recommended). Node runs the TypeScript directly
 npm install
 npm start          # http://localhost:3000, fills the database on first run
 
-npm test           # 155 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
+npm test           # 160 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
 npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 30
 npm run ui-check   # 48 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
@@ -111,7 +111,7 @@ Each call creates a **new user** with that profile. Send the token as `Authoriza
 - `allergens`: `peanut`, `tree_nut`, `dairy`, `gluten`, `soy`, `egg` and `shellfish` are matched against dish tags. Everyday names work too (`peanuts`, `prawns`, `milk`). The menus have no tag for others, such as `sesame`: they are kept, dishes that obviously contain them are left out, and search, menus and previews list them as `unverified_allergens`, so that nobody is promised what no menu says.
 - `city`: Bengaluru, Mumbai, Delhi, Hyderabad, Chennai or Pune. The delivery address defaults to the city centre.
 
-With an account, create a token under **Profile → Use Twiggy from Claude, Cursor or any MCP client**. It is good for 30 days, but on the free live site no longer than until the next nap or update.
+With an account, create a token under **Profile → Use Twiggy from Claude, Cursor or any MCP client**. It is good for 30 days, but on the free live site no longer than until the next update or restart.
 
 ## Connect an MCP client
 
@@ -156,7 +156,7 @@ claude mcp add --transport http twiggy https://twiggy-genie-qct4.onrender.com/mc
 npx @modelcontextprotocol/inspector --transport http --server-url https://twiggy-genie-qct4.onrender.com/mcp --header "Authorization: Bearer tg_…"
 ```
 
-If a client says the server disconnected, its token is most likely gone since the last nap or update: get a new one. After a quiet spell, open the web app first, because waking up can take longer than a client waits.
+If a client says the server disconnected, its token is most likely gone since the last update or restart: get a new one.
 
 **What was tested.** The Claude Desktop block, exactly as written above and with `mcp-remote` 0.19.1, was started by the official SDK the way Claude Desktop does it: it searched, previewed, ordered and cancelled on the live site, and a wrong token was refused. I haven't run it inside the Claude Desktop app itself. MCP Inspector 2.20 searches, previews, orders and cancels on the live site, and its `--strict` check has no complaints about the 12 tools. Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
 
@@ -205,7 +205,7 @@ In hybrid mode the provider receives that one message, the names of dishes that 
 
 ## REST API
 
-- **Demo and tests:** `GET /api/demo/personas`, `POST /api/demo` (`{"persona": "veg-bengaluru"}`), `POST /api/eval/token`, `GET /health`
+- **Demo and tests:** `GET /api/demo/personas`, `POST /api/demo` (`{"persona": "veg-bengaluru"}`), `POST /api/eval/token`, `GET /health` (`up_since` shows the last restart)
 - **Accounts:** `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET|PUT /api/me`, `POST /api/me/mcp-token`
 - **Catalogue:** `GET /api/restaurants` (`query`, `cuisine`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `veg_only`, `include_closed`, `sort`), `GET /api/restaurants/:id/menu`
 - **Cart:** `GET|DELETE /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:dishId`
@@ -226,7 +226,7 @@ In hybrid mode the provider receives that one message, the names of dishes that 
 
 ## Deployment
 
-`Dockerfile` and `render.yaml` are included (Render's free plan). Any Docker host works, as does `npm start` elsewhere. Settings are in [`.env.example`](.env.example); none is required. The SQLite file lives at `DB_PATH`: put it on a persistent disk to keep users and orders. On the free plan it starts fresh with each deploy and each nap, and the catalogue refills itself.
+`Dockerfile` and `render.yaml` are included (Render's free plan). Any Docker host works, as does `npm start` elsewhere. Settings are in [`.env.example`](.env.example); none is required. The SQLite file lives at `DB_PATH`: put it on a persistent disk to keep users and orders. On Render's free plan it starts fresh with each deploy or restart, and the catalogue refills itself. That plan also puts a quiet server to sleep, so there the server visits its own public address every five minutes (`src/keepawake.ts`). One service that is awake all month uses up to 744 of a workspace's 750 free hours. An empty `KEEP_AWAKE_URL=` turns it off, for example when a second free service shares those hours.
 
 ## Project layout
 
@@ -241,6 +241,7 @@ src/
   security.ts      headers, rate limits, security log
   simulator.ts     moves orders along
   weather.ts       weather for suggestions
+  keepawake.ts     keeps a free host from putting the server to sleep
   spelling.ts, hindi.ts   typos, other spellings, Hinglish and Hindi script
   config.ts, db.ts, geo.ts, errors.ts, index.ts
   agent/

@@ -119,6 +119,7 @@ The dataset has eight injected descriptions (R007, R023, R041, R058, R077, R096,
 ## Trade-offs and what I'd do next
 
 - **SQLite in-process** keeps it a single deployable unit. For several instances, I'd move to Postgres and put the event bus on Redis or Postgres `LISTEN/NOTIFY`.
+- **A free host that wants to sleep.** Render stops a free service after 15 quiet minutes, and the database file goes with it. The server visits its own public address every five minutes (`src/keepawake.ts`), which Render counts as traffic and as free hours. With a budget I'd take an instance that never sleeps, and Postgres.
 - **Stateless MCP** (a new server object per request) makes per-user isolation trivial and suits serverless hosts, at the cost of re-registering tools on every request. That costs under a millisecond here.
 - **Bearer tokens instead of full OAuth.** Tokens are opaque, hashed at rest, revocable and expire, and the eval contract requires bearer tokens. I'd add the OAuth 2.1 flow from the MCP auth spec for public Claude Desktop distribution.
 - **The rules know this menu, not every sentence.** They cover everyday requests, edits, questions, refusals and moods in English and Hinglish. New phrasings mean new rules, or an AI key. Either way the orchestrator and the server hold the guarantees, so safety doesn't depend on what is reading the message.

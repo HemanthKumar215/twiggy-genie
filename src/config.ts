@@ -14,6 +14,8 @@ export const config = {
   dbPath: process.env.DB_PATH ?? 'twiggy.db',
   /** Public base URL, used by Genie to reach its own MCP endpoint. */
   selfUrl: process.env.SELF_URL || `http://127.0.0.1:${num(process.env.PORT, 3000)}`,
+  /** Where the server visits itself, so that a free host doesn't put it to sleep. Render sets its own; empty turns it off. */
+  keepAwakeUrl: process.env.KEEP_AWAKE_URL ?? process.env.RENDER_EXTERNAL_URL ?? '',
 
   /** Confirmation ids from preview_order expire after this many seconds. */
   confirmationTtlSec: num(process.env.CONFIRMATION_TTL_SEC, 300),
