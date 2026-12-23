@@ -29,12 +29,16 @@ export function clientConfig(client, endpoint, token) {
   }
 }
 
-export const CLIENT_NOTE = {
+const CLIENT_NOTE = {
   desktop: 'Paste into claude_desktop_config.json and restart Claude Desktop.',
   code: 'Run it in a terminal. Twiggy then shows up under /mcp in Claude Code.',
   cursor: 'Paste into ~/.cursor/mcp.json, or .cursor/mcp.json in a project.',
   inspector: 'Run it in a terminal. The Inspector opens with Twiggy filled in: switch it on, then open Tools.',
 };
+const CLIENT_TIP = { desktop: 'Your computer needs Node.js for it. If Claude ever says the server disconnected, try a new token first.' };
+
+/** Where the setup goes and, once there is a token to paste, what can go wrong with it. */
+export const setupNote = (client, hasToken = true) => [CLIENT_NOTE[client], hasToken && CLIENT_TIP[client]].filter(Boolean).join(' ');
 
 export function initLanding({ api, onAuthed }) {
   const endpoint = `${location.origin}/mcp`;
@@ -107,7 +111,9 @@ export function initLanding({ api, onAuthed }) {
   let token = null;
   const showConfig = () => {
     $('#client-config').textContent = clientConfig(client, endpoint, token || 'YOUR_TOKEN');
-    $('#token-note').textContent = `${CLIENT_NOTE[client]} ${token ? 'The token belongs to a new test user: vegetarian in Bengaluru, no peanut, ₹500 budget.' : 'Get a test token and it is filled in for you.'}`;
+    $('#token-note').textContent = token
+      ? `${setupNote(client)} The token belongs to a new test user: vegetarian in Bengaluru, no peanut, ₹500 budget.`
+      : `${setupNote(client, false)} Get a test token and it is filled in for you.`;
   };
   clients.forEach((b) => b.addEventListener('click', () => { client = b.dataset.client; choose(clients, b); showConfig(); }));
   showConfig();

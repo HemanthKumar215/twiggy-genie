@@ -9,7 +9,7 @@ import {
 import { confirmRow, optionCards, previewCard, starterCards } from './cards.js';
 import { initBrowse } from './browse.js';
 import { initGroups } from './groups.js';
-import { CLIENT_NOTE, clientConfig, initLanding } from './landing.js';
+import { clientConfig, initLanding, setupNote } from './landing.js';
 
 const REVIEW = 'Review my cart'; // Genie answers with a preview and waits for a "yes"
 const newSessionId = () => 's' + Math.random().toString(36).slice(2, 10);
@@ -595,7 +595,7 @@ let mcpToken = '';
 function showMcpSetup() {
   const client = $('#mcp-client').value;
   $('#mcp-token-out').textContent = clientConfig(client, `${location.origin}/mcp`, mcpToken);
-  $('#mcp-note').textContent = `${CLIENT_NOTE[client]} Anyone with this token can order as you, so keep it private.`;
+  $('#mcp-note').textContent = `${setupNote(client)} Anyone with this token can order as you, so keep it private.`;
 }
 $('#mcp-client').addEventListener('change', () => showMcpSetup());
 $('#btn-mcp-token').addEventListener('click', async () => {
