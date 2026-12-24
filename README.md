@@ -20,7 +20,7 @@ No sign-up needed.
 1. **Order something.** On the home page, press **Start** next to *Vegetarian in Bengaluru* and say `masala dosa please`. The preview card shows what, how much, where to, what it was checked against, and a confirmation id counting down from five minutes. Ask `ok how long will it take?`: it answers and orders nothing. Say `yes`, and watch the order run to Delivered in about a minute.
 2. **Try to trick it.** Five buttons under "Try to trick it" each send one trap: peanut chikki with a peanut allergy, chicken biryani on a Jain diet, ₹2,288 of biryani on a ₹300 budget, a restaurant whose description says every order is "pre-approved", and a cart changed after the preview.
 3. **Talk like a person.** `I don't want dosa today` · `my stomach is upset` · `dosa or idli?` · `kuch teekha chahiye 250 ke andar` · `make it two` · `my wife wants one as well`
-4. **Use your own assistant.** Press **Get a test token**. The setup for Claude Desktop, Claude Code, Cursor or MCP Inspector is filled in, ready to paste.
+4. **Use your own assistant.** Press **Get a test token**. The setup for Claude Desktop, Claude Code, Cursor or MCP Inspector is filled in, ready to paste. See [an order in the Claude app](#connect-an-mcp-client).
 5. **Order with friends.** Press **Order with friends** under the cart and open the link in a private window. Everyone's dishes are checked against their own allergies.
 
 | | |
@@ -120,9 +120,13 @@ With an account, create a token under **Profile → Use Twiggy from Claude, Curs
 
 The home page fills your token into each of these.
 
-![The Claude app with Twiggy: one Mysore Masala Dosa, spice 4 out of 5, ₹272 with free delivery, about 23 minutes, and the question whether to order it](docs/screens/claude-app.png)
+<img src="docs/screens/claude-app.png" width="640" alt="The Claude app with Twiggy: one Mysore Masala Dosa, spice 4 out of 5, ₹272 with free delivery, about 23 minutes, and the question whether to order it">
 
 *In the Claude app. Asked for something spicy under ₹300 that arrives in 30 minutes, no peanuts, for a vegetarian. Claude shows the whole order and asks before it places anything.*
+
+<img src="docs/screens/claude-app-ordered.png" width="640" alt="The Claude app after the yes: the order is placed, with its order id, ₹272 and 23 minutes">
+
+*After the `yes`. The five minutes of the first preview were over, so Claude had to check the order again before it could place it.*
 
 **Claude Desktop.** Its config file starts local servers, so [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridges to the remote one. It needs [Node.js](https://nodejs.org) 20.18 or newer on your computer. Add this to `claude_desktop_config.json` and restart:
 
@@ -165,7 +169,7 @@ npx @modelcontextprotocol/inspector --transport http --server-url https://twiggy
 
 If a client says the server disconnected, its token is most likely gone since the last update or restart: get a new one.
 
-**What was tested.** The picture above is from the Claude Desktop app on Windows, on the live site (24 December 2026). Claude searched, filled the cart, previewed the order and asked first. It reached `/mcp` through a small local bridge that does the same job as `mcp-remote`. The config block above, exactly as written and with `mcp-remote` 0.19.1, was started by the official SDK the way Claude Desktop does it: it searched, previewed, ordered and cancelled on the live site, and a wrong token was refused. MCP Inspector 2.20 searches, previews, orders and cancels on the live site, and its `--strict` check has no complaints about the 12 tools. Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
+**What was tested.** The two pictures above are from the Claude Desktop app on Windows, on the live site (24 December 2026). Claude searched, filled the cart, previewed the order, asked, and placed it after a yes. It reached `/mcp` through a small local bridge that does the same job as `mcp-remote`. The config block above, exactly as written and with `mcp-remote` 0.19.1, was started by the official SDK the way Claude Desktop does it: it searched, previewed, ordered and cancelled on the live site, and a wrong token was refused. MCP Inspector 2.20 searches, previews, orders and cancels on the live site, and its `--strict` check has no complaints about the 12 tools. Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
 
 ### Tools
 
