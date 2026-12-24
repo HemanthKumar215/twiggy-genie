@@ -1,0 +1,48 @@
+{
+  "manifest_version": "0.3",
+  "name": "twiggy",
+  "display_name": "Twiggy",
+  "version": "1.0.0",
+  "description": "Order food by asking Claude. Claude shows you the full order first, and nothing is ordered until you say yes.",
+  "long_description": "Ask Claude for food the way you would ask a friend: \"something spicy under ₹300 that arrives in 30 minutes, no peanuts\".\n\nTwiggy searches the restaurants, fills your cart and shows the full bill. An order is placed only after you say yes. Dishes that break your diet or contain your allergens are left out.\n\nTwiggy is a hackathon demo: no real food is delivered and no money is charged.",
+  "author": { "name": "HemanthKumar215", "url": "https://github.com/HemanthKumar215" },
+  "repository": { "type": "git", "url": "https://github.com/HemanthKumar215/twiggy-genie" },
+  "homepage": "https://twiggy-genie-qct4.onrender.com",
+  "support": "https://github.com/HemanthKumar215/twiggy-genie/issues",
+  "license": "MIT",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": { "TWIGGY_TOKEN": "${user_config.token}" }
+    }
+  },
+  "tools": [
+    { "name": "search_restaurants", "description": "Find open restaurants and safe dishes for a wish" },
+    { "name": "get_menu", "description": "Show a restaurant's menu, with prices and allergens" },
+    { "name": "add_to_cart", "description": "Put a dish in the cart" },
+    { "name": "update_cart_item", "description": "Change how many of a dish" },
+    { "name": "view_cart", "description": "Show the cart and the bill" },
+    { "name": "clear_cart", "description": "Empty the cart" },
+    { "name": "preview_order", "description": "Show the final order and get a confirmation id" },
+    { "name": "place_order", "description": "Place the previewed order after you say yes" },
+    { "name": "track_order", "description": "See where an order is" },
+    { "name": "cancel_order", "description": "Cancel an order" },
+    { "name": "get_profile", "description": "Read your diet, allergens, city and budget" },
+    { "name": "order_history", "description": "Your recent orders and your usual" }
+  ],
+  "keywords": ["food", "restaurants", "delivery"],
+  "user_config": {
+    "token": {
+      "type": "string",
+      "title": "Twiggy token (optional)",
+      "description": "Leave this empty to try Twiggy with a demo account: vegetarian, no peanuts, Bengaluru, ₹500 budget. To use your own account, paste a token from the Twiggy website.",
+      "sensitive": true,
+      "required": false
+    }
+  },
+  "compatibility": { "platforms": ["win32", "darwin"], "runtimes": { "node": ">=18.0.0" } }
+}

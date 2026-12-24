@@ -53,6 +53,7 @@ const base = `http://localhost:${port}`;
 
 // ------------------------------------------------------------------ browser
 const profile = mkdtempSync(join(tmpdir(), 'twiggy-ui-'));
+const downloads = join(profile, 'downloads'); // never the Downloads folder of whoever runs this
 const chrome = spawn(browserPath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
 const portFile = join(profile, 'DevToolsActivePort');
 for (let i = 0; i < 300 && !existsSync(portFile); i++) await sleep(100);
@@ -79,6 +80,7 @@ const walk = (name: string, run: () => Promise<void>) => run().catch((e) => { pr
 /** One browser window with its own storage, so host and friend are separate people. */
 async function openPage(name: string) {
   const { browserContextId } = await cdp('Target.createBrowserContext');
+  await cdp('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, browserContextId });
   const { targetId } = await cdp('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
   const send = (method: string, params: object = {}) => cdp(method, params, sessionId);
@@ -166,6 +168,12 @@ async function desktop() {
   const mcp = await fetch(cursor.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...cursor.headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   ok(mcp.status === 200 && (await mcp.text()).includes('preview_order'), 'the Cursor config really reaches the MCP server');
   await p.shot('landing-token');
+  await p.click('#get-extension');
+  const saved = join(downloads, 'twiggy.mcpb');
+  for (const end = Date.now() + 8000; Date.now() < end && !existsSync(saved); await sleep(40));
+  ok(existsSync(saved) && readFileSync(saved).equals(readFileSync('public/twiggy.mcpb')), 'one click saves the extension for the Claude app');
+  ok(await p.js(`document.querySelector('#extension-steps').innerText.includes('drag the file onto that page')`), 'and shows how to install it');
+  await p.shot('landing-extension');
 
   console.log('Desktop: Trap button: peanut chikki with a peanut allergy');
   await p.click('.traps button', 'Try it');
@@ -271,6 +279,17 @@ async function desktop() {
   await p.until(`document.querySelector('#mcp-token-out').textContent.includes('tg_')`, 'a personal MCP setup');
   await p.shot('profile');
   await p.click('#btn-close-profile');
+  const personal = await p.js(`document.querySelector('#mcp-token-out').textContent.match(/tg_[\\w-]+/)[0]`) as string;
+  const tool = async (name: string, args: object = {}) => {
+    const r = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${personal}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    return ((await r.json()) as any).result.structuredContent;
+  };
+  const listed = `document.querySelectorAll('#orders-body .order').length`;
+  const ordersBefore = await p.js(listed) as number;
+  await tool('add_to_cart', { dish_id: (await tool('search_restaurants', { query: 'dosa' })).results[0].top_dishes[0].id });
+  await tool('place_order', { confirmation_id: (await tool('preview_order')).confirmation_id });
+  await p.until(`${listed} === ${ordersBefore + 1}`, "the assistant's order");
+  ok(true, 'an order placed by an assistant with this token shows up on the page');
   await p.click('#btn-logout');
   await p.until(`!document.querySelector('#auth').hidden && document.querySelector('#app').hidden`, 'the landing page');
   ok(await p.js(`localStorage.getItem('twiggy_token') === null`), 'signing out forgets the token');

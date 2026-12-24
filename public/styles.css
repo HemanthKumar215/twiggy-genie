@@ -125,6 +125,7 @@ code, pre { font-family: var(--font-mono); font-size: 12.5px; }
 .door-genie a { color: #fff; }
 .door-foot { margin: 0 !important; padding-top: 16px; font-size: 14px !important; color: #fff1eb; }
 .personas { display: grid; gap: 10px; flex: 1; grid-auto-rows: minmax(70px, 1fr); }
+@media (min-width: 1081px) { .personas { max-height: 424px; } } /* a long panel beside them doesn't stretch the cards */
 .persona { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; width: 100%; text-align: left; border: none; background: #fff; color: var(--ink); border-radius: 18px; padding: 13px 14px 13px 13px; font: inherit; cursor: pointer; transition: transform .2s var(--ease), box-shadow .2s var(--ease), opacity .2s, filter .2s; }
 .persona:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(70, 20, 6, .28); }
 .persona:active { transform: translateY(0); }
@@ -142,7 +143,12 @@ code, pre { font-family: var(--font-mono); font-size: 12.5px; }
 
 .door-mcp { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .door-mcp > p { color: var(--muted); }
-.door-mcp > .btn.primary { align-self: flex-start; padding: 11px 18px; font-size: 15px; }
+.door-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.door-actions .btn { padding: 11px 18px; font-size: 15px; }
+.ext-steps { animation: unfold .35s var(--ease); margin-top: 14px; background: var(--sunk); border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.5; }
+.ext-steps ol { margin: 0; padding-left: 20px; }
+.ext-steps li + li { margin-top: 3px; }
+.ext-steps p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .setup { margin-top: 16px; display: grid; gap: 10px; }
 @keyframes unfold { from { transform: translateY(-4px); } to { transform: none; } }
 .token-row { animation: unfold .35s var(--ease); display: flex; align-items: center; gap: 6px; background: var(--sunk); border-radius: 12px; padding: 4px 4px 4px 12px; }

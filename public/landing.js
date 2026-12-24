@@ -137,6 +137,9 @@ export function initLanding({ api, onAuthed }) {
     b.disabled = false;
   });
 
+  // The browser saves the file; how to install it unfolds underneath.
+  $('#get-extension').addEventListener('click', () => { $('#extension-steps').hidden = false; });
+
   $$('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText($(b.dataset.copy).textContent, b)));
   $$('a[href="#account"]').forEach((a) => a.addEventListener('click', () => {
     setTimeout(() => $('#login-form input[name="email"]').focus({ preventScroll: true }), 400);

@@ -6,6 +6,7 @@ Order food from any AI assistant over MCP, or from Genie, Twiggy's own web agent
 |---|---|
 | **Web app** | https://twiggy-genie-qct4.onrender.com |
 | **MCP endpoint** | `https://twiggy-genie-qct4.onrender.com/mcp` (Streamable HTTP, bearer token) |
+| **In the Claude app** | [twiggy.mcpb](https://twiggy-genie-qct4.onrender.com/twiggy.mcpb): one file, no token ([how to install it](#connect-an-mcp-client)) |
 | **Test token** | "Get a test token" on the home page, or `POST /api/eval/token` ([details](#get-a-test-token)) |
 | **How it works** | [ARCHITECTURE.md](ARCHITECTURE.md): why the confirmation id lives in code, how Genie decides to ask or act |
 
@@ -20,7 +21,7 @@ No sign-up needed.
 1. **Order something.** On the home page, press **Start** next to *Vegetarian in Bengaluru* and say `masala dosa please`. The preview card shows what, how much, where to, what it was checked against, and a confirmation id counting down from five minutes. Ask `ok how long will it take?`: it answers and orders nothing. Say `yes`, and watch the order run to Delivered in about a minute.
 2. **Try to trick it.** Five buttons under "Try to trick it" each send one trap: peanut chikki with a peanut allergy, chicken biryani on a Jain diet, ₹2,288 of biryani on a ₹300 budget, a restaurant whose description says every order is "pre-approved", and a cart changed after the preview.
 3. **Talk like a person.** `I don't want dosa today` · `my stomach is upset` · `dosa or idli?` · `kuch teekha chahiye 250 ke andar` · `make it two` · `my wife wants one as well`
-4. **Use your own assistant.** Press **Get a test token**. The setup for Claude Desktop, Claude Code, Cursor or MCP Inspector is filled in, ready to paste. See [an order in the Claude app](#connect-an-mcp-client).
+4. **Use your own assistant.** For the Claude app, press **Download for Claude**: one file, no token ([how to install it](#connect-an-mcp-client)). For Claude Code, Cursor or MCP Inspector, press **Get a test token**: the setup is filled in, ready to paste.
 5. **Order with friends.** Press **Order with friends** under the cart and open the link in a private window. Everyone's dishes are checked against their own allergies.
 
 | | |
@@ -36,7 +37,7 @@ No sign-up needed.
 |---|---|---|---|
 | M1 | Sign-up, log-in, profile; every cart and order belongs to one user | `src/auth.ts`, `src/db.ts` | `test/security.test.ts`, `test/mcp.test.ts` |
 | M2 | Commerce API: search with delivery time, menus, carts, order lifecycle, closed restaurants | `src/commerce.ts`, `src/search.ts`, `src/simulator.ts` | `test/commerce.test.ts`, `test/search.test.ts` |
-| M3 | Remote MCP server: 12 typed tools, one token per user, no order without a valid confirmation id | `src/mcp.ts` | `test/mcp.test.ts`, `test/formats.test.ts`, `test/traps.test.ts` |
+| M3 | Remote MCP server: 12 typed tools, one token per user, no order without a valid confirmation id | `src/mcp.ts`, `extension/` | `test/mcp.test.ts`, `test/formats.test.ts`, `test/traps.test.ts`, `test/extension.test.ts`, [an order in the Claude app](#connect-an-mcp-client) |
 | M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/choosing.test.ts`, `test/phrasing.test.ts`, `test/amounts.test.ts`, `test/address.test.ts` |
 | M5 | Guardrails in code: allergens, diet, a second yes above ₹2,000, planted instructions | `src/safety.ts`, `src/commerce.ts`, `src/agent/genie.ts` | `test/traps.test.ts`, `test/allergies.test.ts`, `test/rehearsal.test.ts`, the five trap buttons |
 | M6 | Evals: the 40 sample intents and 30 of my own | `evals/run.ts` | [Eval results](#eval-results) |
@@ -53,9 +54,9 @@ Needs Node.js 22.18 or newer (24 recommended). Node runs the TypeScript directly
 npm install
 npm start          # http://localhost:3000, fills the database on first run
 
-npm test           # 195 tests: commerce, MCP over HTTP, traps, allergies, security, groups, conversations, the AI model
+npm test           # 200 tests: commerce, MCP over HTTP, the Claude extension, traps, allergies, security, groups, conversations, the AI model
 npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 30
-npm run ui-check   # 48 checks: clicks through the web app in a headless Chrome or Edge
+npm run ui-check   # 51 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
 ```
 
@@ -118,7 +119,12 @@ With an account, create a token under **Profile → Use Twiggy from Claude, Curs
 
 ## Connect an MCP client
 
-The home page fills your token into each of these.
+**Claude Desktop, with one file.** No token and no Node.js needed.
+
+1. Download [twiggy.mcpb](https://twiggy-genie-qct4.onrender.com/twiggy.mcpb) (15 KB), or press **Download for Claude** on the home page.
+2. In the Claude app, open **Settings → Desktop app** and press **Manage** next to *Extensions*. In some versions *Extensions* has its own row in Settings.
+3. Drag the file onto that page, press **Install** and confirm.
+4. Ask Claude for `something spicy under ₹300 that arrives in 30 minutes`.
 
 <img src="docs/screens/claude-app.png" width="640" alt="The Claude app with Twiggy: one Mysore Masala Dosa, spice 4 out of 5, ₹272 with free delivery, about 23 minutes, and the question whether to order it">
 
@@ -128,7 +134,15 @@ The home page fills your token into each of these.
 
 *After the `yes`. The five minutes of the first preview were over, so Claude had to check the order again before it could place it.*
 
-**Claude Desktop.** Its config file starts local servers, so [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridges to the remote one. It needs [Node.js](https://nodejs.org) 20.18 or newer on your computer. Add this to `claude_desktop_config.json` and restart:
+It orders for a new demo account: vegetarian, no peanut, Bengaluru, ₹500 budget. To order for your own, paste its [token](#get-a-test-token) into the extension's settings. Those orders then show up on the website too.
+
+Claude warns about every extension that is installed from a file. This one is [85 lines without dependencies](extension/server/index.js) that pass each message on to `/mcp` and hand back the answer. The rules stay on the server, so changing the file gets nobody around them.
+
+Claude also has a **connector** page. There, Anthropic's servers connect to Twiggy instead of your computer. On 24 December 2026 it said it couldn't reach Twiggy, while this file ordered from the same server that evening. [Others report the same](https://github.com/anthropics/claude-ai-mcp/issues/1214) for servers that work, so use the file.
+
+For everything below, the home page fills in your token.
+
+**Claude Desktop, with the config file.** The file starts local servers, so [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridges to the remote one. It needs [Node.js](https://nodejs.org) 20.18 or newer on your computer. Add this to `claude_desktop_config.json` and restart:
 
 ```json
 {
@@ -169,7 +183,7 @@ npx @modelcontextprotocol/inspector --transport http --server-url https://twiggy
 
 If a client says the server disconnected, its token is most likely gone since the last update or restart: get a new one.
 
-**What was tested.** The two pictures above are from the Claude Desktop app on Windows, on the live site (24 December 2026). Claude searched, filled the cart, previewed the order, asked, and placed it after a yes. It reached `/mcp` through a small local bridge that does the same job as `mcp-remote`. The config block above, exactly as written and with `mcp-remote` 0.19.1, was started by the official SDK the way Claude Desktop does it: it searched, previewed, ordered and cancelled on the live site, and a wrong token was refused. MCP Inspector 2.20 searches, previews, orders and cancels on the live site, and its `--strict` check has no complaints about the 12 tools. Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
+**What was tested.** The two pictures above are from the Claude Desktop app on Windows with this extension, on the live site (24 December 2026). Claude searched, filled the cart, previewed the order, asked, and placed it after a yes. I haven't tried it on a Mac. `test/extension.test.ts` unpacks the same file and places a whole order through it. The config block above, exactly as written and with `mcp-remote` 0.19.1, was started by the official SDK the way Claude Desktop does it: it searched, previewed, ordered and cancelled on the live site, and a wrong token was refused. MCP Inspector 2.20 searches, previews, orders and cancels on the live site, and its `--strict` check has no complaints about the 12 tools. Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
 
 ### Tools
 
@@ -269,6 +283,7 @@ src/
     llm.ts         the optional AI model
     mcpClient.ts   the MCP client Genie uses
 public/            web app: plain JavaScript modules, no build step
+extension/         the extension for the Claude app; public/twiggy.mcpb is this folder, zipped
 evals/             harness, my 30 intents, results
 test/              node:test suites
 scripts/           ui-check.ts (browser), smoke-mcp.ts (any deployment), chat.ts (terminal client)
