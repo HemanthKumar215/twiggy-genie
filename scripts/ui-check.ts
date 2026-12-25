@@ -286,10 +286,22 @@ async function desktop() {
   };
   const listed = `document.querySelectorAll('#orders-body .order').length`;
   const ordersBefore = await p.js(listed) as number;
-  await tool('add_to_cart', { dish_id: (await tool('search_restaurants', { query: 'dosa' })).results[0].top_dishes[0].id });
-  await tool('place_order', { confirmation_id: (await tool('preview_order')).confirmation_id });
-  await p.until(`${listed} === ${ordersBefore + 1}`, "the assistant's order");
+  const dish = (await tool('search_restaurants', { query: 'dosa' })).results[0].top_dishes[0].id;
+  const order = async (count: number) => {
+    await tool('add_to_cart', { dish_id: dish });
+    await tool('place_order', { confirmation_id: (await tool('preview_order')).confirmation_id });
+    await p.until(`${listed} === ${count}`, "the assistant's order");
+  };
+  await order(ordersBefore + 1);
   ok(true, 'an order placed by an assistant with this token shows up on the page');
+  for (let n = ordersBefore + 2; n <= 7; n++) await order(n);
+  const inSight = `[...document.querySelectorAll('#orders-body .order')].filter((o) => o.checkVisibility()).length`;
+  ok(await p.js(inSight) === 5 && await p.js(`document.querySelector('.older summary').innerText`) === '2 older orders', 'five orders in sight, the older ones folded away');
+  await p.click('.older summary');
+  await order(8);
+  ok(await p.js(inSight) === 8, 'they fold out, and stay so when the next order comes');
+  ok(/Delivered, \d+ \w+, \d+:\d\d [ap]m/.test(await p.js(`document.querySelector('.older').innerText`)), 'a finished order says when it arrived');
+  await p.shot('orders-older');
   await p.click('#btn-logout');
   await p.until(`!document.querySelector('#auth').hidden && document.querySelector('#app').hidden`, 'the landing page');
   ok(await p.js(`localStorage.getItem('twiggy_token') === null`), 'signing out forgets the token');

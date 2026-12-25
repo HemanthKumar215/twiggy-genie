@@ -528,7 +528,7 @@ export class Commerce {
     return this.getOrder(user, row.id);
   }
 
-  listOrders(user: User, limit = 20): OrderView[] {
+  listOrders(user: User, limit = 100): OrderView[] {
     const rows = this.db.prepare('SELECT id FROM orders WHERE user_id = ? ORDER BY placed_at DESC LIMIT ?').all(user.id, limit) as { id: string }[];
     return rows.map((r) => this.getOrder(user, r.id));
   }

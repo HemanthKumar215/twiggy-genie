@@ -41,7 +41,7 @@ export function initGroups({ api, onAuthed, systemMsg, speak, refreshCart, clear
       if (now.status === 'ordered') systemMsg(`The group order from ${now.restaurant.name} is placed!`, 'check');
       if (now.status === 'cancelled') systemMsg('The group order was cancelled.', 'x');
     }
-    // Friends hear about delivery progress here (the host already gets it from Live orders).
+    // Friends hear about delivery progress here (the host already gets it from their own orders).
     if (!now.is_host && now.order && before.order && before.order.status !== now.order.status) {
       const status = STATUS_TEXT[now.order.status] || now.order.status;
       systemMsg(`${now.restaurant.name}: ${status}`, 'bike');

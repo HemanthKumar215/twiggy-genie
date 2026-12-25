@@ -26,6 +26,7 @@ const state = {
   suggestions: [],   // Genie's opening suggestions, offered again when nothing is pending
   cartCount: 0,
   orders: new Map(),
+  olderOpen: false,  // the orders before the last five are folded out
   speak: false,
   eventsAbort: null,
 };
@@ -117,7 +118,7 @@ function signOut() {
   state.eventsAbort?.abort();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   dropPreview('Signed out.');
-  Object.assign(state, { token: null, user: null, suggestions: [], sessionId: newSessionId() });
+  Object.assign(state, { token: null, user: null, suggestions: [], olderOpen: false, sessionId: newSessionId() });
   localStorage.removeItem('twiggy_token');
   state.orders.clear();
   groups.reset();
@@ -392,7 +393,7 @@ async function send(text) {
   // Settle the preview that was on screen when this message was sent.
   state.awaiting = !!metrics?.awaiting_confirmation;
   if (placed) before?.placed();
-  else if (failure) before?.close('Something went wrong. Check Live orders before you try again.');
+  else if (failure) before?.close('Something went wrong. Check your orders before you try again.');
   else if (fresh) before?.close('Replaced by the newer preview below.');
   else if (state.awaiting) reply.askAgain(before?.total); // a question was answered, or a large order needs its second yes
   else before?.close('Not placed.');
@@ -477,7 +478,7 @@ const isLive = (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED';
 async function loadOrders() {
   try {
     const list = await api('/api/orders');
-    state.orders = new Map(list.slice(0, 5).map((o) => [o.order_id, o]));
+    state.orders = new Map(list.map((o) => [o.order_id, o]));
     renderOrders();
   } catch { /* live events fill the panel in */ }
 }
@@ -497,22 +498,32 @@ function etaText(o) {
   return `about ${Math.max(1, left)} min away`;
 }
 
+/** When an order was delivered or cancelled, such as "24 Dec, 9:05 pm". */
+const endedAt = (o) => new Date(o.timeline.at(-1).at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+function orderCard(o, steps) {
+  const at = STEPS.indexOf(o.status);
+  return `<article class="order ${o.status === 'CANCELLED' ? 'cancelled' : ''}">
+    <div class="order-head"><span>${esc(o.restaurant.name)}</span><span class="price">${rupee(o.total)}</span></div>
+    <p class="order-items">${esc(o.items.map((i) => `${i.quantity} × ${i.name}${i.for ? ` for ${i.for}` : ''}`).join(', '))}</p>
+    ${steps ? `<ol class="steps">${STEPS.map((s, i) => `<li class="${i <= at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}>${STEP_TEXT[s]}</li>`).join('')}</ol>` : ''}
+    <div class="order-foot"><span class="status"><strong>${STATUS_TEXT[o.status]}</strong>, ${isLive(o) ? `<span data-eta="${esc(o.order_id)}">${etaText(o)}</span>` : endedAt(o)}</span>
+      ${o.can_cancel ? `<button class="btn small" type="button" data-cancel="${esc(o.order_id)}">Cancel</button>` : ''}
+      ${!isLive(o) && ownLines(o).length ? `<button class="btn small" type="button" data-again="${esc(o.order_id)}">${icon('refresh', 'sm')} Order again</button>` : ''}
+    </div>
+  </article>`;
+}
+
+/** The last five orders with their progress; the ones before fold out underneath. */
 function renderOrders() {
   const body = $('#orders-body');
-  const list = [...state.orders.values()].sort((a, b) => b.placed_at.localeCompare(a.placed_at)).slice(0, 5);
+  const list = [...state.orders.values()].sort((a, b) => b.placed_at.localeCompare(a.placed_at));
   if (!list.length) { body.innerHTML = '<p class="muted">Orders you place show up here and update by themselves.</p>'; return; }
-  body.innerHTML = list.map((o) => {
-    const at = STEPS.indexOf(o.status);
-    return `<article class="order ${o.status === 'CANCELLED' ? 'cancelled' : ''}">
-      <div class="order-head"><span>${esc(o.restaurant.name)}</span><span class="price">${rupee(o.total)}</span></div>
-      <p class="order-items">${esc(o.items.map((i) => `${i.quantity} × ${i.name}${i.for ? ` for ${i.for}` : ''}`).join(', '))}</p>
-      ${o.status === 'CANCELLED' ? '' : `<ol class="steps">${STEPS.map((s, i) => `<li class="${i <= at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}>${STEP_TEXT[s]}</li>`).join('')}</ol>`}
-      <div class="order-foot"><span class="status"><strong>${STATUS_TEXT[o.status]}</strong>${isLive(o) ? `, <span data-eta="${esc(o.order_id)}">${etaText(o)}</span>` : ''}</span>
-        ${o.can_cancel ? `<button class="btn small" type="button" data-cancel="${esc(o.order_id)}">Cancel</button>` : ''}
-        ${!isLive(o) && ownLines(o).length ? `<button class="btn small" type="button" data-again="${esc(o.order_id)}">${icon('refresh', 'sm')} Order again</button>` : ''}
-      </div>
-    </article>`;
-  }).join('') + (list.some(isLive) ? '<p class="muted sim-note">Deliveries are simulated and run faster than real time.</p>' : '');
+  const older = list.slice(5);
+  body.innerHTML = list.slice(0, 5).map((o) => orderCard(o, o.status !== 'CANCELLED')).join('')
+    + (list.some(isLive) ? '<p class="muted sim-note">Deliveries are simulated and run faster than real time.</p>' : '')
+    + (older.length ? `<details class="older"${state.olderOpen ? ' open' : ''}><summary>${older.length} older order${older.length === 1 ? '' : 's'}</summary>${older.map((o) => orderCard(o, isLive(o))).join('')}</details>` : '');
+  $('.older', body)?.addEventListener('toggle', (e) => { state.olderOpen = e.target.open; });
   $$('[data-cancel]', body).forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { upsertOrder(await api(`/api/orders/${b.dataset.cancel}/cancel`, { method: 'POST' })); } catch (e) { toast(e.message); b.disabled = false; }

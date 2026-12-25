@@ -56,7 +56,7 @@ npm start          # http://localhost:3000, fills the database on first run
 
 npm test           # 209 tests: commerce, MCP over HTTP, the Claude extension, traps, allergies, security, groups, conversations, restarts, the AI model
 npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 30
-npm run ui-check   # 51 checks: clicks through the web app in a headless Chrome or Edge
+npm run ui-check   # 54 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
 ```
 
