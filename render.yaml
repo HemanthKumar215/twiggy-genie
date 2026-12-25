@@ -1,6 +1,8 @@
 # Render Blueprint: New > Blueprint > pick this repo. No values need to be filled in.
 # Genie reaches its own /mcp at http://127.0.0.1:$PORT by default.
 # The free plan sleeps after 15 quiet minutes, so the server visits itself every 5 (src/keepawake.ts).
+# Its disk is empty after each deploy and restart, so accounts and orders are also kept in the Postgres below
+# (src/copy.ts). Render ends a free Postgres after 30 days; the site then goes on without it.
 # Optional: LLM_API_KEY (Groq or any OpenAI-compatible provider). Set it in the dashboard under Environment, never
 # here. The rules keep reading every message first; the model is asked only about the ones they can't place.
 services:
@@ -10,7 +12,16 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: twiggy-genie-db
+          property: connectionString
       - key: LLM_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: LLM_MODEL
         value: openai/gpt-oss-120b
+
+databases:
+  - name: twiggy-genie-db
+    plan: free
+    ipAllowList: [] # closed to the outside: only services in this Render workspace can connect

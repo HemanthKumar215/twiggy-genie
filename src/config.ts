@@ -12,6 +12,8 @@ const model = process.env.LLM_MODEL || 'openai/gpt-oss-120b';
 export const config = {
   port: num(process.env.PORT, 3000),
   dbPath: process.env.DB_PATH ?? 'twiggy.db',
+  /** A Postgres that keeps a copy of accounts, tokens, carts and orders (copy.ts). Without it they last as long as the file at dbPath. */
+  databaseUrl: process.env.DATABASE_URL ?? '',
   /** Public base URL, used by Genie to reach its own MCP endpoint. */
   selfUrl: process.env.SELF_URL || `http://127.0.0.1:${num(process.env.PORT, 3000)}`,
   /** Where the server visits itself, so that a free host doesn't put it to sleep. Render sets its own; empty turns it off. */

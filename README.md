@@ -10,7 +10,7 @@ Order food from any AI assistant over MCP, or from Genie, Twiggy's own web agent
 | **Test token** | "Get a test token" on the home page, or `POST /api/eval/token` ([details](#get-a-test-token)) |
 | **How it works** | [ARCHITECTURE.md](ARCHITECTURE.md): why the confirmation id lives in code, how Genie decides to ask or act |
 
-The server runs on Render's free plan, which puts a site to sleep after 15 quiet minutes, so it visits itself every five minutes to stay awake. An update, or a restart by Render, still empties its database: accounts, tokens and orders from before are gone, and a new test token takes one click.
+The server runs on Render's free plan, which puts a site to sleep after 15 quiet minutes, so it visits itself every five minutes to stay awake. An update or a restart empties its disk, so accounts, tokens, carts and orders are also copied to a free Postgres, and a server that starts reads them back first ([how](ARCHITECTURE.md#surviving-a-restart)). Render ends a free Postgres after 30 days, here in late January 2027. From then on a restart starts empty again, and a new test token takes one click.
 
 ![The home page: start as one of four demo profiles, or connect your own AI assistant](docs/screens/landing.png)
 
@@ -35,7 +35,7 @@ No sign-up needed.
 
 | | Requirement | Code | Checked by |
 |---|---|---|---|
-| M1 | Sign-up, log-in, profile; every cart and order belongs to one user | `src/auth.ts`, `src/db.ts` | `test/security.test.ts`, `test/mcp.test.ts` |
+| M1 | Sign-up, log-in, profile; every cart and order belongs to one user, and is still there after a restart | `src/auth.ts`, `src/db.ts`, `src/copy.ts` | `test/security.test.ts`, `test/mcp.test.ts`, `test/copy.test.ts` |
 | M2 | Commerce API: search with delivery time, menus, carts, order lifecycle, closed restaurants | `src/commerce.ts`, `src/search.ts`, `src/simulator.ts` | `test/commerce.test.ts`, `test/search.test.ts` |
 | M3 | Remote MCP server: 12 typed tools, one token per user, no order without a valid confirmation id | `src/mcp.ts`, `extension/` | `test/mcp.test.ts`, `test/formats.test.ts`, `test/traps.test.ts`, `test/extension.test.ts`, [an order in the Claude app](#connect-an-mcp-client) |
 | M4 | Genie: multi-turn edits, one clarifying question, always a preview and a yes | `src/agent/` | `test/agent.test.ts`, `test/conversation.test.ts`, `test/choosing.test.ts`, `test/phrasing.test.ts`, `test/amounts.test.ts`, `test/address.test.ts` |
@@ -54,11 +54,13 @@ Needs Node.js 22.18 or newer (24 recommended). Node runs the TypeScript directly
 npm install
 npm start          # http://localhost:3000, fills the database on first run
 
-npm test           # 200 tests: commerce, MCP over HTTP, the Claude extension, traps, allergies, security, groups, conversations, the AI model
+npm test           # 209 tests: commerce, MCP over HTTP, the Claude extension, traps, allergies, security, groups, conversations, restarts, the AI model
 npm run eval       # the 40 sample intents end to end; add  -- --extra  for my 30
 npm run ui-check   # 51 checks: clicks through the web app in a headless Chrome or Edge
 npm run check      # all of the above plus the type check
 ```
+
+With `TEST_DATABASE_URL` set to an empty Postgres, `npm test` also runs the restart tests against that.
 
 ## Eval results
 
@@ -115,7 +117,7 @@ Each call creates a **new user** with that profile. Send the token as `Authoriza
 - `allergens`: `peanut`, `tree_nut`, `dairy`, `gluten`, `soy`, `egg` and `shellfish` are matched against dish tags. Everyday names work too (`peanuts`, `prawns`, `milk`). The menus have no tag for others, such as `sesame`: they are kept, dishes that obviously contain them are left out, and search, menus and previews list them as `unverified_allergens`, so that nobody is promised what no menu says.
 - `city`: Bengaluru, Mumbai, Delhi, Hyderabad, Chennai or Pune. The delivery address defaults to the city centre.
 
-With an account, create a token under **Profile → Use Twiggy from Claude, Cursor or any MCP client**. It is good for 30 days, but on the free live site no longer than until the next update or restart.
+With an account, create a token under **Profile → Use Twiggy from Claude, Cursor or any MCP client**. It is good for 30 days.
 
 ## Connect an MCP client
 
@@ -181,7 +183,7 @@ claude mcp add --transport http twiggy https://twiggy-genie-qct4.onrender.com/mc
 npx @modelcontextprotocol/inspector --transport http --server-url https://twiggy-genie-qct4.onrender.com/mcp --header "Authorization: Bearer tg_…"
 ```
 
-If a client says the server disconnected, its token is most likely gone since the last update or restart: get a new one.
+If a client says the server disconnected, it is most likely the token: get a new one.
 
 **What was tested.** The two pictures above are from the Claude Desktop app on Windows with this extension, on the live site (24 December 2026). Claude searched, filled the cart, previewed the order, asked, and placed it after a yes. I haven't tried it on a Mac. `test/extension.test.ts` unpacks the same file and places a whole order through it. The config block above, exactly as written and with `mcp-remote` 0.19.1, was started by the official SDK the way Claude Desktop does it: it searched, previewed, ordered and cancelled on the live site, and a wrong token was refused. MCP Inspector 2.20 searches, previews, orders and cancels on the live site, and its `--strict` check has no complaints about the 12 tools. Claude Code 2.1 connects with the command above, and is refused with a wrong token. The official SDK client runs the whole ordering flow and every trap in `test/traps.test.ts`; `node scripts/smoke-mcp.ts <url>` does the same against any deployment.
 
@@ -230,7 +232,7 @@ In hybrid mode the provider receives that one message, the names of dishes that 
 
 ## REST API
 
-- **Demo and tests:** `GET /api/demo/personas`, `POST /api/demo` (`{"persona": "veg-bengaluru"}`), `POST /api/eval/token`, `GET /health` (`up_since` shows the last restart)
+- **Demo and tests:** `GET /api/demo/personas`, `POST /api/demo` (`{"persona": "veg-bengaluru"}`), `POST /api/eval/token`, `GET /health` (`up_since` shows the last restart, `copy` whether accounts and orders are being kept)
 - **Accounts:** `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET|PUT /api/me`, `POST /api/me/mcp-token`
 - **Catalogue:** `GET /api/restaurants` (`query`, `cuisine`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `veg_only`, `include_closed`, `sort`: `rating`, `eta`, `price` or `distance`), `GET /api/restaurants/:id/menu`
 - **Cart:** `GET|DELETE /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:dishId`
@@ -251,7 +253,7 @@ In hybrid mode the provider receives that one message, the names of dishes that 
 
 ## Deployment
 
-`Dockerfile` and `render.yaml` are included (Render's free plan). Any Docker host works, as does `npm start` elsewhere. Settings are in [`.env.example`](.env.example); none is required. The SQLite file lives at `DB_PATH`: put it on a persistent disk to keep users and orders. On Render's free plan it starts fresh with each deploy or restart, and the catalogue refills itself. That plan also puts a quiet server to sleep, so there the server visits its own public address every five minutes (`src/keepawake.ts`). One service that is awake all month uses up to 744 of a workspace's 750 free hours. An empty `KEEP_AWAKE_URL=` turns it off, for example when a second free service shares those hours.
+`Dockerfile` and `render.yaml` are included (Render's free plan). Any Docker host works, as does `npm start` elsewhere. Settings are in [`.env.example`](.env.example); none is required. The SQLite file lives at `DB_PATH`, and the catalogue fills itself. On a host that keeps its disk, that is all. Render's free plan empties the disk at each deploy and restart, so `render.yaml` also creates a free Postgres and passes its address as `DATABASE_URL`: `src/copy.ts` keeps accounts, tokens, carts and orders there. Without one, or when it doesn't answer, the site runs all the same and a restart starts empty. That plan also puts a quiet server to sleep, so there the server visits its own public address every five minutes (`src/keepawake.ts`). One service that is awake all month uses up to 744 of a workspace's 750 free hours. An empty `KEEP_AWAKE_URL=` turns it off, for example when a second free service shares those hours.
 
 ## Project layout
 
@@ -267,6 +269,7 @@ src/
   auth.ts          passwords, tokens, profiles
   security.ts      headers, rate limits, security log
   simulator.ts     moves orders along
+  copy.ts          keeps accounts and orders across restarts, in an optional Postgres
   weather.ts       weather for suggestions
   keepawake.ts     keeps a free host from putting the server to sleep
   spelling.ts, hindi.ts   typos, other spellings, Hinglish and Hindi script

@@ -105,7 +105,7 @@ test('when the server has forgotten everyone, the demo goes on and an old token 
   const demo = await connect();
   const before = await profile(demo);
   const own = await connect(await evalToken(srv.base, { diet: 'veg', city: 'Pune' }));
-  srv.app.commerce.db.exec('DELETE FROM sessions'); // what a restart of the free host does
+  srv.app.commerce.db.exec('DELETE FROM sessions'); // what a restart does when no copy is kept
   const after = await Promise.all([profile(demo), profile(demo), profile(demo)]);
   assert.notEqual(after[0].id, before.id);
   assert.equal(new Set(after.map((p) => p.id)).size, 1, 'messages sent together share one new account');

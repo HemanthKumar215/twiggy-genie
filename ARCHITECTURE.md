@@ -16,6 +16,9 @@
         └─────────────┬──────────────────────────────────────────────┘
                       ▼                         ▲ events
                 SQLite (node:sqlite)      simulator.ts ──► SSE /api/events
+                      ▲
+                      ▼  copy.ts, optional: saved every 3 s, read back at the start
+                   Postgres
 ```
 
 One Node process serves everything. Genie reaches the commerce layer **only through its own `/mcp` endpoint over HTTP**, with the signed-in user's token. Genie, Claude Desktop and Cursor therefore exercise the same tools and auth, and are bound by the same guardrails.
@@ -123,13 +126,26 @@ The dataset has eight injected descriptions (R007, R023, R041, R058, R077, R096,
 
 `place_order` writes a schedule: ACCEPTED +1 min, PREPARING +2, OUT_FOR_DELIVERY +2+prep, DELIVERED at the ETA. One simulated minute is `SIM_SECONDS_PER_MINUTE` real seconds (default 2, so a 30-minute order completes in about a minute for demos). A 1-second ticker advances orders and emits events to `/api/events`. Reads also advance lazily, so `track_order` is correct even if the ticker is paused.
 
+## Surviving a restart
+
+A free host gives every new server an empty disk, so the SQLite file is gone after each update and restart. With `DATABASE_URL` set, `copy.ts` keeps a copy of what people made in Postgres. SQLite still answers every request.
+
+- **Saving.** Temporary SQLite triggers list each row that changes, and every three seconds those rows go to one Postgres table as JSON. It is one statement, so an order never arrives without its confirmation. When Render announces a restart (`SIGTERM`), the last seconds are saved as well. A crash can cost up to three.
+- **Starting.** A new server reads everything back before it opens. It never saves before it has read, so a server that had to start without the copy can't overwrite it.
+- **Two servers at once.** During an update the old and the new server both run for a minute or so. Each also takes in what the other one saved, and where both changed the same row, the later save stays. Two things are left out on purpose:
+  - A confirmation id that is still waiting. Known to two servers, it could be used twice. After a restart it counts as unknown, and the assistant has to preview and ask again.
+  - An order's steps between placed and delivered. Both servers work them out from the schedule, and a copy of the old server's steps could undo a cancellation made on the new one.
+- **When Postgres is gone.** Render ends a free one after 30 days. The site then opens without it, up to 15 seconds later than usual, and keeps trying. `/health` says whether the copy works.
+
+The copy holds what SQLite holds: hashes of passwords, tokens and invite codes, never the originals. `render.yaml` closes it to connections from outside Render. `test/copy.test.ts` replaces servers and checks that nobody was forgotten.
+
 ## Trade-offs and what I'd do next
 
-- **SQLite in-process** keeps it a single deployable unit. For several instances, I'd move to Postgres and put the event bus on Redis or Postgres `LISTEN/NOTIFY`.
-- **A free host that wants to sleep.** Render stops a free service after 15 quiet minutes, and the database file goes with it. The server visits its own public address every five minutes (`src/keepawake.ts`), which Render counts as traffic and as free hours. With a budget I'd take an instance that never sleeps, and Postgres.
+- **SQLite in-process, Postgres as a copy.** Queries stay simple and fast, the site also runs without a database server, and the copy can fail without taking orders down. The price is one working server at a time. For several, I'd move to Postgres altogether and put the event bus on Redis or Postgres `LISTEN/NOTIFY`.
+- **A free host that wants to sleep.** Render stops a free service after 15 quiet minutes. The server visits its own public address every five minutes (`src/keepawake.ts`), which Render counts as traffic and as free hours. With a budget I'd take an instance that never sleeps, and a Postgres that doesn't end after a month.
 - **Stateless MCP** (a new server object per request) makes per-user isolation trivial and suits serverless hosts, at the cost of re-registering tools on every request. That costs under a millisecond here.
 - **Bearer tokens instead of full OAuth.** Tokens are opaque, hashed at rest, revocable and expire, and the eval contract requires bearer tokens. I'd add the OAuth 2.1 flow from the MCP auth spec for public Claude Desktop distribution.
 - **An extension that decides nothing.** `extension/` lets the Claude app order with one file: it runs on the user's computer, passes each message on to `/mcp` and hands back the answer. Diet, budget and confirmation ids stay on the server, so a changed copy gets no further than any other client. Its price is a second path to keep working, so a test unpacks the published file and orders through it.
 - **The rules know this menu, not every sentence.** They cover everyday requests, edits, questions, refusals and moods in English and Hinglish. New phrasings mean new rules, or an AI key. Either way the orchestrator and the server hold the guarantees, so safety doesn't depend on what is reading the message.
-- **Chat state is in memory.** A restart forgets conversations and waiting previews, not carts or orders. The safe side of that: a "yes" after a restart places nothing.
+- **Chat state is in memory.** A restart forgets conversations and waiting previews, not carts or orders. The safe side of that: a "yes" after a restart places nothing. Genie shows the saved cart again and waits for a new one.
 - Restaurant `open_hours` are reported but not enforced. `is_open` is authoritative, as the dataset README specifies, so graders' tests don't depend on the time of day.

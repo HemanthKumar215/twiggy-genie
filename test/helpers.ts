@@ -3,18 +3,21 @@ import type { Server } from 'node:http';
 import { openDb } from '../src/db.ts';
 import { createApp } from '../src/app.ts';
 import { config } from '../src/config.ts';
+import { SiteCopy, type CopyStore } from '../src/copy.ts';
 
-export interface TestServer { base: string; close: () => Promise<void>; app: ReturnType<typeof createApp> }
+export interface TestServer { base: string; close: () => Promise<void>; app: ReturnType<typeof createApp>; copy?: SiteCopy }
 
-/** Boots the whole app on a random port with an in-memory database. */
-export async function startServer(): Promise<TestServer> {
+/** Boots the whole app on a random port with an in-memory database. With `store` it first reads back the copy in there. */
+export async function startServer(store?: CopyStore): Promise<TestServer> {
   process.env.GENIE_PLANNER = 'rules';
   const db = openDb(':memory:');
-  const app = createApp(db);
+  const copy = store && new SiteCopy(db, store);
+  const app = createApp(db, copy);
+  await copy?.sync();
   const server: Server = await new Promise((resolve) => { const s = app.app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   config.selfUrl = base;
-  return { base, app, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+  return { base, app, copy, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
 export async function evalToken(base: string, profile: Record<string, unknown>): Promise<string> {

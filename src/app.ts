@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import type { DB } from './db.ts';
+import type { SiteCopy } from './copy.ts';
 import {
   bearerFrom, createUser, issueToken, login, signup, publicProfile, revokeToken, updateProfile, userFromToken, type User,
 } from './auth.ts';
@@ -27,8 +28,9 @@ declare module 'express-serve-static-core' {
   interface Request { user?: User; token?: string }
 }
 
-export function createApp(db: DB, commerce = new Commerce(db)) {
+export function createApp(db: DB, copy?: SiteCopy) {
   const app = express();
+  const commerce = new Commerce(db);
   const genie = new Genie(commerce);
   const groups = new Groups(db, commerce);
   app.disable('x-powered-by');
@@ -60,7 +62,7 @@ export function createApp(db: DB, commerce = new Commerce(db)) {
 
   const upSince = new Date().toISOString();
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, up_since: upSince, restaurants: commerce.restaurants.size, dishes: commerce.dishes.size, planner: config.planner, model: genie.model });
+    res.json({ ok: true, up_since: upSince, restaurants: commerce.restaurants.size, dishes: commerce.dishes.size, planner: config.planner, model: genie.model, copy: copy?.status() ?? 'off' });
   });
 
   // ---------------------------------------------------------- eval contract
