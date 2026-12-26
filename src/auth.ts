@@ -176,7 +176,8 @@ export async function signup(db: DB, input: NewUserInput): Promise<User> {
   return createUser(db, { ...input, passwordHash: await hashPasswordAsync(pw) });
 }
 
-export function createUser(db: DB, input: NewUserInput): User {
+/** `id` is an argument of its own, so that nothing in a request can choose it. */
+export function createUser(db: DB, input: NewUserInput, id: string = randomUUID()): User {
   const prof = validateProfile(input);
   const city = prof.city!;
   const center = CITY_CENTERS[city]!;
@@ -187,7 +188,6 @@ export function createUser(db: DB, input: NewUserInput): User {
     email = c.email;
     pwHash = input.passwordHash ?? hashPassword(c.pw);
   }
-  const id = randomUUID();
   db.prepare(
     `INSERT INTO users (id,email,password_hash,name,address,city,lat,lng,diet,allergens,budget,is_eval,created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,

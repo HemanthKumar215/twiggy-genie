@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { COPIED_TABLES, openCopy, postgresStore, SiteCopy, type CopyStore, type SavedRow } from '../src/copy.ts';
 import { openDb, type DB } from '../src/db.ts';
+import { addTestLogins, TEST_LOGINS, TEST_PASSWORD } from '../src/demo.ts';
 import { evalToken, startServer, type TestServer } from './helpers.ts';
 
 /** The same rules as the Postgres store, in memory. Each call of `connect` is another server. */
@@ -264,6 +265,27 @@ test('a row that no longer fits does not keep out the others', async (t) => {
   const now = await start(connect());
   assert.equal((await call(now, 'GET', '/api/cart', token)).body.items.length, 2);
   assert.match(String(notes.mock.calls[0]!.arguments[0]), /^copy: 1 of \d+ rows no longer fit/);
+});
+
+test('the test logins are always there and keep their orders, also when the copy answers late or not at all', async (t) => {
+  for (const method of ['log', 'error'] as const) t.mock.method(console, method, () => {});
+  const { connect } = standIn();
+  const open = async (store?: CopyStore) => { const srv = await start(store); addTestLogins(srv.app.commerce.db); return srv; }; // as index.ts does
+  const logIn = async (srv: TestServer) => (await call(srv, 'POST', '/api/auth/login', undefined, { email: TEST_LOGINS[0]!.email, password: TEST_PASSWORD })).body.token as string;
+  const orders = async (srv: TestServer) => (await call(srv, 'GET', '/api/orders', await logIn(srv))).body.map((o: any) => o.order_id);
+  const old = await open(connect());
+  const { order_id: id } = await order(old, await logIn(old));
+  await stop(old);
+  assert.deepEqual(await orders(await open(connect())), [id]);
+  assert.deepEqual(await orders(await open()), [], 'without a copy they are there all the same');
+
+  let answers = false;
+  const store = connect();
+  const late = await open({ ...store, read: (since) => answers ? store.read(since) : Promise.reject(new Error('no route')) });
+  assert.deepEqual(await orders(late), []);
+  answers = true;
+  await late.copy!.sync();
+  assert.deepEqual(await orders(late), [id]);
 });
 
 test('every table that people write to is copied, and only changes that last', () => {

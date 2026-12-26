@@ -27,7 +27,7 @@ One Node process serves everything. Genie reaches the commerce layer **only thro
 
 | Table | Key fields | Notes |
 |---|---|---|
-| `users` | id, email (unique), password_hash, address, city, lat/lng, diet, allergens (JSON), budget, is_eval | `scrypt` with a per-user salt; eval users have no password |
+| `users` | id, email (unique), password_hash, address, city, lat/lng, diet, allergens (JSON), budget, is_eval | `scrypt` with a per-user salt; eval users have no password; the four test logins (`src/demo.ts`) keep their ids, so their orders find them after a restart |
 | `sessions` | token_hash, user_id, kind (web/eval/mcp/guest), expires_at | only a SHA-256 of each bearer token is stored; guest tokens last 2 days |
 | `restaurants`, `dishes` | dataset ids kept (R001, D0001) | seeded once; cached in memory for search |
 | `carts`, `cart_items` | one cart per user, one restaurant per cart, `excluded_allergens` (JSON) | `carts.version` bumps on every write; allergies that were only mentioned stay with the cart until it is ordered or cleared |

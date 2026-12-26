@@ -2,6 +2,7 @@ import { getDb } from './db.ts';
 import { openCopy } from './copy.ts';
 import { createApp } from './app.ts';
 import { config } from './config.ts';
+import { addTestLogins } from './demo.ts';
 import { startSimulator } from './simulator.ts';
 import { startWeather } from './weather.ts';
 import { KEEP_AWAKE_MS, startKeepAwake } from './keepawake.ts';
@@ -10,6 +11,7 @@ const db = getDb(config.dbPath);
 const copy = openCopy(db, config.databaseUrl);
 const { app, commerce } = createApp(db, copy);
 await copy?.start(); // accounts and orders from before the last update or restart
+if (config.demoEnabled) addTestLogins(db);
 startSimulator(commerce);
 startWeather();
 startKeepAwake(config.keepAwakeUrl);

@@ -154,7 +154,7 @@ test('behind Cloudflare and the host, each visitor has their own limit, and a ma
   assert.equal(await login(via('2401:4900::1', 23)), 401);
 });
 
-test('live-update streams are capped per user', async () => {
+test('live-update streams are capped per log-in', async () => {
   const token = await evalToken(srv.base, { diet: 'veg', city: 'Bengaluru' });
   const ctrls: AbortController[] = [];
   try {

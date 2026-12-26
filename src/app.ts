@@ -10,19 +10,12 @@ import { Commerce } from './commerce.ts';
 import { Groups } from './groups.ts';
 import { AppError } from './errors.ts';
 import { config } from './config.ts';
+import { DEMO_PERSONAS, isTestLogin } from './demo.ts';
 import { mcpHandler } from './mcp.ts';
 import { Genie, type GenieEvent } from './agent/genie.ts';
 import { clientKey, rateLimit, secLog, securityHeaders, TRUSTED_PROXIES } from './security.ts';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
-
-/** Demo personas for the landing page. Addresses are illustrative; the cities are the dataset's. */
-export const DEMO_PERSONAS = [
-  { id: 'veg-bengaluru', label: 'Vegetarian in Bengaluru', detail: 'No peanut · ₹500 budget', name: 'Asha', diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500, address: '12 MG Road, Bengaluru' },
-  { id: 'jain-mumbai', label: 'Jain in Mumbai', detail: 'No onion or garlic · ₹400 budget', name: 'Meera', diet: 'jain', allergens: [] as string[], city: 'Mumbai', budget: 400, address: 'Linking Road, Bandra West, Mumbai' },
-  { id: 'nonveg-hyderabad', label: 'Non-veg in Hyderabad', detail: 'No shellfish · ₹300 budget', name: 'Imran', diet: 'nonveg', allergens: ['shellfish'], city: 'Hyderabad', budget: 300, address: 'Road No. 36, Jubilee Hills, Hyderabad' },
-  { id: 'egg-pune', label: 'Eggetarian in Pune', detail: 'No dairy · ₹600 budget', name: 'Kabir', diet: 'eggetarian', allergens: ['dairy'], city: 'Pune', budget: 600, address: 'FC Road, Shivajinagar, Pune' },
-];
 
 declare module 'express-serve-static-core' {
   interface Request { user?: User; token?: string }
@@ -106,7 +99,10 @@ export function createApp(db: DB, copy?: SiteCopy) {
   }));
   app.post('/api/auth/logout', auth, h((req) => { revokeToken(db, req.token!); return { ok: true }; }));
   app.get('/api/me', auth, h((req) => publicProfile(req.user!)));
-  app.put('/api/me', auth, h((req) => publicProfile(updateProfile(db, req.user!.id, req.body ?? {}))));
+  app.put('/api/me', auth, h((req) => {
+    if (isTestLogin(req.user!)) throw new AppError('SHARED_LOGIN', 'Everyone shares this test login, so its profile stays as it is. Sign up, or press Start on the home page, for one you can change.', 403);
+    return publicProfile(updateProfile(db, req.user!.id, req.body ?? {}));
+  }));
   /** A separate long-lived token for plugging this account into Claude Desktop / Cursor. */
   app.post('/api/me/mcp-token', auth, h((req) => ({ token: issueToken(db, req.user!.id, 'mcp'), mcp_url: '/mcp' })));
 
@@ -184,14 +180,14 @@ export function createApp(db: DB, copy?: SiteCopy) {
   }));
 
   /** Live order updates (G3), streamed as server-sent events. Read with fetch so the token stays in a header. */
-  const openStreams = new Map<string, number>();
+  const openStreams = new Map<string, number>(); // per log-in: people who share a test login each have their own tabs
   app.get('/api/events', auth, (req, res) => {
-    const uid = req.user!.id;
-    if ((openStreams.get(uid) ?? 0) >= 5) {
+    const login = req.token!;
+    if ((openStreams.get(login) ?? 0) >= 5) {
       res.status(429).json({ error: { code: 'TOO_MANY_STREAMS', message: 'Close another tab first.' } });
       return;
     }
-    openStreams.set(uid, (openStreams.get(uid) ?? 0) + 1);
+    openStreams.set(login, (openStreams.get(login) ?? 0) + 1);
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     const userId = req.user!.id;
@@ -209,8 +205,8 @@ export function createApp(db: DB, copy?: SiteCopy) {
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     req.on('close', () => {
       clearInterval(ping); commerce.events.off('order', onOrder); commerce.events.off('group', onGroup);
-      const n = (openStreams.get(uid) ?? 1) - 1;
-      if (n > 0) openStreams.set(uid, n); else openStreams.delete(uid);
+      const n = (openStreams.get(login) ?? 1) - 1;
+      if (n > 0) openStreams.set(login, n); else openStreams.delete(login);
     });
   });
 

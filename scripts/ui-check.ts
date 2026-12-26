@@ -18,6 +18,7 @@ import { createApp } from '../src/app.ts';
 import { config } from '../src/config.ts';
 import { startSimulator } from '../src/simulator.ts';
 import { setWeather } from '../src/weather.ts';
+import { addTestLogins, TEST_LOGINS, TEST_PASSWORD } from '../src/demo.ts';
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const shots = arg('--shots');
@@ -43,7 +44,9 @@ process.env.GENIE_PLANNER = 'hybrid';
 config.llm.baseUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
 config.llm.apiKey = 'stand-in';
 config.simSecondsPerMinute = 0.12; // a 40-minute delivery takes about 5 seconds
-const { app, commerce } = createApp(openDb(':memory:'));
+const db = openDb(':memory:');
+addTestLogins(db);
+const { app, commerce } = createApp(db);
 startSimulator(commerce);
 setWeather({ city: 'Bengaluru', tempC: 24, kind: 'cloudy', isDay: true, fetchedAt: Date.now() });
 const server: any = await new Promise((r) => { const s = app.listen(Number(arg('--port') ?? 0), '127.0.0.1', () => r(s)); });
@@ -94,8 +97,10 @@ async function openPage(name: string) {
   });
   await Promise.all([send('Page.enable'), send('Runtime.enable'), send('Log.enable')]);
 
+  let screen = 0; // not innerWidth: on a phone that grows with a page that is too wide
   const page = {
     size: async (width: number, height: number, mobile = false) => {
+      screen = width;
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
       await send('Emulation.setTouchEmulationEnabled', { enabled: mobile });
     },
@@ -129,7 +134,7 @@ async function openPage(name: string) {
       const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, ...(clip ? { clip } : {}) });
       writeFileSync(join(shots, `${file}.png`), Buffer.from(data, 'base64'));
     },
-    fits: async (what: string) => ok(await page.js('document.documentElement.scrollWidth <= innerWidth'), `${what}: nothing sticks out sideways`),
+    fits: async (what: string) => ok(await page.js('document.documentElement.scrollWidth') <= screen, `${what}: nothing sticks out sideways`),
     answerDialogs: () => { listeners.push((m) => { if (m.sessionId === sessionId && m.method === 'Page.javascriptDialogOpening') void send('Page.handleJavaScriptDialog', { accept: true }); }); },
   };
   page.answerDialogs();
@@ -308,6 +313,11 @@ async function desktop() {
   await p.click('#nav-login');
   await sleep(500);
   ok(await p.js(`document.activeElement?.name === 'email'`), 'Log in goes straight to the form');
+  await p.type('#login-form [name="email"]', TEST_LOGINS[0]!.email);
+  await p.type('#login-form [name="password"]', TEST_PASSWORD);
+  await p.click('#login-form button', 'Log in');
+  await p.until(`!document.querySelector('#app').hidden && /peanut/.test(document.querySelector('#profile-pill').innerText)`, 'the test login');
+  ok(true, 'a test login from the README opens the app with its profile');
 }
 
 /** Every other "Try it" button on the landing page, pressed by someone new each time. */
